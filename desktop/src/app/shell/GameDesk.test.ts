@@ -1,18 +1,31 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState } from "react";
+import { act, createElement, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { WorkspacePanels } from "../../age/WorkspacePanels";
 import { GameDesk } from "./GameDesk";
 import { invoke } from "@tauri-apps/api/core";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ setTitle: vi.fn() }),
 }));
+function Panels() {
+  const workspace = useContext(WorkspacePanels)!;
+  return createElement(
+    "div",
+    null,
+    workspace.navigation,
+    workspace.panel,
+    createElement("textarea", { "aria-label": "Agent draft" }),
+  );
+}
 function TestWorkspace() {
-  const [openDesk, setOpenDesk] = useState(false);
   return createElement(GameDesk, {
-    openDesk,
-    setOpenDesk,
+    children: createElement(Panels),
+    enabled: true,
+    gameActive: true,
+    onGame: vi.fn(),
+    onTools: vi.fn(),
     blocks: [
       {
         id: "plan",
@@ -69,7 +82,12 @@ it("shares an edited plan only after confirmation and enforces independent revie
   try {
     await act(async () => root.render(createElement(TestWorkspace)));
     expect(host.querySelector('[aria-label="Plan to task"]')).toBeNull();
-    await click("Game desk");
+    expect(host.textContent).not.toContain("Game desk");
+    const draft = host.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Agent draft"]',
+    )!;
+    draft.value = "Work in progress";
+    await click("Overview");
     const input = host.querySelector<HTMLInputElement>("input")!;
     input.value = "designer";
     await act(async () => host.querySelector("form")!.requestSubmit());
@@ -78,7 +96,12 @@ it("shares an edited plan only after confirmation and enforces independent revie
     expect(host.textContent).toContain("Independent review required");
     expect(host.querySelector("script")).toBeNull();
     expect(host.querySelector("iframe")).toBeNull();
-    await click("Game workspace");
+    await click("Tasks");
+    expect(host.querySelector('[aria-label="Filter tasks"]')).toBeTruthy();
+    await click("Close panel");
+    expect(host.querySelector(".mk-panel")).toBeNull();
+    expect(host.querySelector('[aria-label="Agent draft"]')).toBe(draft);
+    expect(draft.value).toBe("Work in progress");
     await click("Plan to task");
     const title = host.querySelector<HTMLInputElement>('[name="title"]')!;
     expect(title.value).toBe("**Forest** & sky");

@@ -24,7 +24,7 @@ desktop/install-launcher.sh
 desktop/start.sh
 ```
 
-Open Game desk and enter a local alias. The server applies migrations at startup. On later starts, launch AGE from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
+Select Overview in the project sidebar and enter a local alias. The server applies migrations at startup. On later starts, launch AGE from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
 
 Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Keep it on a private loopback server. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
 

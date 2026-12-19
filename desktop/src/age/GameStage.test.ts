@@ -9,9 +9,13 @@ import {
   openInExternalEditor,
   listExternalEditors,
 } from "../platform/tauri/fs";
+import { GameDesk } from "../app/shell/GameDesk";
 import { GameStage } from "./GameStage";
 import { inventory, preferredEditor } from "./stageModel";
 
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ setTitle: vi.fn() }),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn() }));
 vi.mock("../platform/tauri/fs", () => ({
@@ -49,13 +53,11 @@ const props = {
   history: [],
   busy: new Set<string>(),
   approvals: new Set<string>(),
-  members: [],
   openFolder: vi.fn(),
   selectFolder: vi.fn(),
   newSession: vi.fn(),
   selectSession: vi.fn(),
   settings: vi.fn(),
-  team: vi.fn(),
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -139,4 +141,46 @@ it("keeps previews out of the initial session and after closing review", async (
   expect(host.querySelector(".ag-strip")).not.toBeNull();
   await click("Assets");
   expect(host.querySelector(".ag-viewport")).toBeNull();
+});
+
+it("shares a single rail and panel across team pages, previews and Git review", async () => {
+  await act(async () =>
+    root.render(
+      createElement(GameDesk, {
+        enabled: true,
+        gameActive: true,
+        onGame: vi.fn(),
+        onTools: vi.fn(),
+        children: createElement(GameStage, props),
+      }),
+    ),
+  );
+  const rail = host.querySelector(".ag-rail");
+  expect(rail?.querySelector('[aria-label="Tasks"]')).toBeTruthy();
+  expect(host.querySelector(".mk-panel")).toBeNull();
+  await click("Assets");
+  await click("Screenshots/level.jpg");
+  await click("Tasks");
+  expect(host.querySelector(".ag-center .mk-panel")).toBeTruthy();
+  expect(host.querySelector(".ag-viewport")).toBeNull();
+  expect(host.querySelector(".ag-rail")).toBe(rail);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(host.querySelector(".ag-caption")?.textContent).toBe(
+    "Screenshots/level.jpg",
+  );
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, shiftKey: true }),
+    );
+  });
+  expect(host.querySelector(".mk-panel")).toBeTruthy();
+  await click("Review changes");
+  expect(host.querySelector(".mk-panel")).toBeNull();
+  expect(host.textContent).toContain("Reviewing /game");
+  await click("Overview");
+  await click("Assets");
+  expect(host.querySelector(".mk-panel")).toBeNull();
+  expect(host.querySelector(".ag-viewport")).toBeTruthy();
 });

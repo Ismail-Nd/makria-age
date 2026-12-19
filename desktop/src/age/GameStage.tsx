@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { WorkspacePanels } from "./WorkspacePanels";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
@@ -47,13 +48,11 @@ type Props = {
   active?: { id: string; title: string; harness: string; busy?: boolean };
   busy: Set<string>;
   approvals: Set<string>;
-  members: { id: string; name: string }[];
   openFolder: () => void;
   selectFolder: (path: string) => void;
   newSession: () => void;
   selectSession: (id: string) => void;
   settings: () => void;
-  team: () => void;
 };
 const IDE = "age.preferredEditor";
 const basename = (path: string) => path.split(/[\\/]/).pop() || path;
@@ -78,14 +77,14 @@ export function GameStage({
   active,
   busy,
   approvals,
-  members,
   openFolder,
   selectFolder,
   newSession,
   selectSession,
   settings,
-  team,
 }: Props) {
+  const workspace = useContext(WorkspacePanels);
+  const panel = workspace?.panel;
   const local = isLocalProject(cwd);
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [sync, setSync] = useState(0);
@@ -156,6 +155,7 @@ export function GameStage({
     };
   }, [cwd, sync, local]);
   useEffect(() => {
+    if (panel) return;
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape") {
         if (focus) setFocus(false);
@@ -165,7 +165,7 @@ export function GameStage({
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [focus, review]);
+  }, [focus, review, panel]);
   async function play() {
     if (!project || launching) return;
     setLaunching(true);
@@ -218,11 +218,12 @@ export function GameStage({
       {rail && (
         <aside className="ag ag-rail">
           <div className="ag-line">
-            <strong>Sessions</strong>
+            <strong>Workspace</strong>
             <button
               title="New session"
               aria-label="New session"
               onClick={() => {
+                workspace?.close();
                 newSession();
                 closeRail();
               }}
@@ -230,6 +231,7 @@ export function GameStage({
               <Plus />
             </button>
           </div>
+          <div onClick={closeRail}>{workspace?.navigation}</div>
           <section>
             <h4>My agents</h4>
             {current
@@ -244,6 +246,7 @@ export function GameStage({
                   key={s.id}
                   aria-pressed={s.id === active?.id}
                   onClick={() => {
+                    workspace?.close();
                     if (s.id !== active?.id) selectSession(s.id);
                     closeRail();
                   }}
@@ -278,9 +281,12 @@ export function GameStage({
               <button
                 key={f.relative}
                 className="ag-item"
-                aria-pressed={assets && !review && selection === f.relative}
+                aria-pressed={
+                  !panel && assets && !review && selection === f.relative
+                }
                 title={f.relative}
                 onClick={() => {
+                  workspace?.close();
                   select(f.relative);
                   setAssets(true);
                   setReview(false);
@@ -292,21 +298,6 @@ export function GameStage({
               </button>
             ))}
           </section>
-          <section className="ag-team">
-            <h4>Team</h4>
-            {members.map((m) => (
-              <button className="ag-item" key={m.id} onClick={team}>
-                <i>{m.name.slice(0, 1).toUpperCase()}</i>
-                <b>{m.name}</b>
-              </button>
-            ))}
-            {!members.length && (
-              <button onClick={team}>
-                <Plus />
-                Connect team
-              </button>
-            )}
-          </section>
           <button className="ag-settings" onClick={settings}>
             <Settings />
             Settings
@@ -315,12 +306,12 @@ export function GameStage({
       )}
       <section
         className="ag ag-center"
-        data-panel={review || assets}
-        data-wide={focus && assets && !review}
+        data-panel={!!panel || review || assets}
+        data-wide={!panel && focus && assets && !review}
       >
         <div className="ag-line ag-bar">
           <button
-            aria-label="Toggle sessions"
+            aria-label="Toggle sidebar"
             aria-pressed={rail}
             onClick={() => setRail(!rail)}
           >
@@ -370,10 +361,11 @@ export function GameStage({
           <button
             aria-label="Assets"
             title="Browse assets"
-            aria-pressed={assets && !review}
+            aria-pressed={!panel && assets && !review}
             onClick={() => {
               setFocus(false);
-              setAssets(review || !assets);
+              workspace?.close();
+              setAssets(!!panel || review || !assets);
               setReview(false);
             }}
           >
@@ -408,115 +400,116 @@ export function GameStage({
             </button>
           </div>
         )}
-        {review ? (
-          <ChangeReview cwd={cwd} onClose={() => setReview(false)} />
-        ) : assets ? (
-          <>
-            <div className="ag-viewport">
-              {image ? (
-                <div className="ag-image" key={sync}>
-                  {picture(cwd, image)}
-                </div>
-              ) : picked ? (
-                <div className="ag-info">
-                  <File />
-                  <strong>{picked.name}</strong>
-                  <p>{picked.relative}</p>
-                  <p>View this scene in its engine.</p>
-                </div>
-              ) : (
-                <div className="ag-info">
-                  <ImagePlus />
-                  <strong>
-                    {images.length ? "Select an image" : "No project images"}
-                  </strong>
-                  <button onClick={openFolder}>
-                    <FolderOpen />
-                    Open game folder
-                  </button>
-                </div>
-              )}
-              <div className="ag-overlay">
-                <span>
-                  {image ? "Image preview" : picked ? "Scene file" : "Assets"}
-                </span>
-                <button
-                  title="Expand preview"
-                  aria-label="Expand preview"
-                  aria-pressed={focus}
-                  onClick={() => setFocus(!focus)}
-                >
-                  <Maximize2 />
-                </button>
-                <button
-                  aria-label="Close assets"
-                  onClick={() => {
-                    setFocus(false);
-                    setAssets(false);
-                  }}
-                >
-                  <X />
-                </button>
-              </div>
-              {image && <span className="ag-caption">{image.relative}</span>}
-            </div>
-            <div className="ag-assets">
-              <div className="ag-line">
-                <strong>Assets</strong>
-                <span>{results.length}</span>
-                <label>
-                  <Search />
-                  <input
-                    type="search"
-                    aria-label="Filter images"
-                    placeholder="Find images"
-                    value={query}
-                    onChange={(e) => {
-                      search(e.target.value);
-                      setPage(0);
-                    }}
-                  />
-                </label>
-                <button
-                  aria-label="Previous assets"
-                  disabled={!pos}
-                  onClick={() => setPage(pos - 1)}
-                >
-                  <ChevronLeft />
-                </button>
-                <button
-                  aria-label="Next assets"
-                  disabled={pos + 1 >= pages}
-                  onClick={() => setPage(pos + 1)}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
-              <div className="ag-strip" key={sync}>
-                {results.slice(pos * 6, pos * 6 + 6).map((f) => (
-                  <button
-                    key={f.relative}
-                    onClick={() => select(f.relative)}
-                    aria-pressed={picked === f}
-                    title={f.relative}
-                  >
-                    {picture(cwd, f)}
-                    <b>{f.name}</b>
-                  </button>
-                ))}
-                {!results.length && (
-                  <p>
-                    {loading
-                      ? "Scanning project…"
-                      : query
-                        ? "No matching images"
-                        : "Project images will appear here."}
-                  </p>
+        {panel ??
+          (review ? (
+            <ChangeReview cwd={cwd} onClose={() => setReview(false)} />
+          ) : assets ? (
+            <>
+              <div className="ag-viewport">
+                {image ? (
+                  <div className="ag-image" key={sync}>
+                    {picture(cwd, image)}
+                  </div>
+                ) : picked ? (
+                  <div className="ag-info">
+                    <File />
+                    <strong>{picked.name}</strong>
+                    <p>{picked.relative}</p>
+                    <p>View this scene in its engine.</p>
+                  </div>
+                ) : (
+                  <div className="ag-info">
+                    <ImagePlus />
+                    <strong>
+                      {images.length ? "Select an image" : "No project images"}
+                    </strong>
+                    <button onClick={openFolder}>
+                      <FolderOpen />
+                      Open game folder
+                    </button>
+                  </div>
                 )}
+                <div className="ag-overlay">
+                  <span>
+                    {image ? "Image preview" : picked ? "Scene file" : "Assets"}
+                  </span>
+                  <button
+                    title="Expand preview"
+                    aria-label="Expand preview"
+                    aria-pressed={focus}
+                    onClick={() => setFocus(!focus)}
+                  >
+                    <Maximize2 />
+                  </button>
+                  <button
+                    aria-label="Close assets"
+                    onClick={() => {
+                      setFocus(false);
+                      setAssets(false);
+                    }}
+                  >
+                    <X />
+                  </button>
+                </div>
+                {image && <span className="ag-caption">{image.relative}</span>}
               </div>
-            </div>
-          </>
-        ) : null}
+              <div className="ag-assets">
+                <div className="ag-line">
+                  <strong>Assets</strong>
+                  <span>{results.length}</span>
+                  <label>
+                    <Search />
+                    <input
+                      type="search"
+                      aria-label="Filter images"
+                      placeholder="Find images"
+                      value={query}
+                      onChange={(e) => {
+                        search(e.target.value);
+                        setPage(0);
+                      }}
+                    />
+                  </label>
+                  <button
+                    aria-label="Previous assets"
+                    disabled={!pos}
+                    onClick={() => setPage(pos - 1)}
+                  >
+                    <ChevronLeft />
+                  </button>
+                  <button
+                    aria-label="Next assets"
+                    disabled={pos + 1 >= pages}
+                    onClick={() => setPage(pos + 1)}
+                  >
+                    <ChevronRight />
+                  </button>
+                </div>
+                <div className="ag-strip" key={sync}>
+                  {results.slice(pos * 6, pos * 6 + 6).map((f) => (
+                    <button
+                      key={f.relative}
+                      onClick={() => select(f.relative)}
+                      aria-pressed={picked === f}
+                      title={f.relative}
+                    >
+                      {picture(cwd, f)}
+                      <b>{f.name}</b>
+                    </button>
+                  ))}
+                  {!results.length && (
+                    <p>
+                      {loading
+                        ? "Scanning project…"
+                        : query
+                          ? "No matching images"
+                          : "Project images will appear here."}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null)}
       </section>
       <div className="ag ag-agent">
         <Sparkles />
@@ -534,14 +527,15 @@ export function GameStage({
         <button
           className="ag-primary"
           disabled={!local}
-          aria-pressed={review}
+          aria-pressed={!panel && review}
           onClick={() => {
             setFocus(false);
-            setReview(!review);
+            workspace?.close();
+            setReview(!!panel || !review);
           }}
         >
           <GitCompare />
-          {review
+          {!panel && review
             ? assets
               ? "Return to preview"
               : "Close review"

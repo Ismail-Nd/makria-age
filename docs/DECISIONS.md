@@ -118,3 +118,7 @@ Use the existing session model for the game layout. Keep code editing optional a
 ## ADR-022 — Agent-first desktop and shared design tokens
 
 Supersedes the welcome illustration in ADR-021. Open the preview panel only when the user requests assets or selects a scene. Keep review and external IDE access in the toolbar. Follow MonoCode appearance settings and T3 Code control tokens as documented in the [desktop conventions](../desktop/README.md#design-conventions).
+
+## ADR-023 — One desktop workspace
+
+Replace the Game and Game desk tabs with a single project sidebar. Reuse the center panel for shared project pages, local previews and Git review. Keep the conversation mounted beside the panel and restore the previous preview when a team page closes. Shared document reviews and local Git changes remain distinct actions. Selecting a checkout does not implicitly share its contents with a team.

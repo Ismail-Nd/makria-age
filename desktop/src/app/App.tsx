@@ -2025,8 +2025,6 @@ function Workspace({
 
   // A stale id falls back within the project, never to another project's tab.
   const [showTools, setShowTools] = useState(false);
-  const [teamMembers,setTeamMembers] = useState<{id:string; name:string}[]>([]);
-  const [deskOpen, setDeskOpen] = useState(false);
   const hasDesk = getCurrentWindow().label === "main";
   const activeTab =
     tabs.find((t) => t.id === activeTabId) ??
@@ -14171,7 +14169,6 @@ function Workspace({
     sameProjectPath(row.cwd, sidebarCwd)), [sidebarHistory, sidebarCwd]);
   function returnToGame() {
     setShowTools(false);
-    setDeskOpen(false);
     if (!stage) {
       if (settingsOpen) onCloseSettings();
       if (dockVisible) onToggleProjectTerminal();
@@ -14193,16 +14190,15 @@ function Workspace({
                 : "bg-background-base"
           }`}
         >
-          {hasDesk && <GameDesk openDesk={deskOpen} setOpenDesk={setDeskOpen}
-            onMembers={setTeamMembers} gameActive={stage} onGame={returnToGame}
-            onTools={()=>{setDeskOpen(false);setShowTools(true)}}
-            blocks={chromeSurfaceOpen || monoCovers ? undefined : active?.blocks} />}
-          <div className="age-editor" data-game={stage} hidden={deskOpen} inert={deskOpen}>
+          <GameDesk enabled={hasDesk} gameActive={stage} onGame={returnToGame}
+            onTools={()=>setShowTools(true)}
+            blocks={chromeSurfaceOpen || monoCovers ? undefined : active?.blocks}>
+          <div className="age-editor" data-game={stage}>
           {stage && <GameStage key={gitCwd} cwd={gitCwd} branch={gitCwdBranches?.current || active?.branch}
              recent={recents} history={stageSessions} active={active} busy={busySessionIds} approvals={approvalSessionIds}
-             members={teamMembers} openFolder={pickProject} selectFolder={onSelectProject}
+             openFolder={pickProject} selectFolder={onSelectProject}
              newSession={onNewFromTitleBar} selectSession={onSelectHistorySession}
-             settings={onOpenSettings} team={()=>setDeskOpen(true)} />}
+             settings={onOpenSettings} />}
           {!stage && titleBarSpansWindow ? workspaceTitleBar : null}
           <div className="ag-thread flex min-h-0 min-w-0 flex-1">
             {insetLayout && !stage ? (
@@ -14816,6 +14812,7 @@ function Workspace({
             />
           ) : null}
           </div>
+          </GameDesk>
         </div>
         <TranscriptPoolOutlet pool={transcriptPool} />
       </OrchestrationWorkers.Provider>

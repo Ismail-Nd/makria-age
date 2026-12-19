@@ -120,7 +120,6 @@
 .mk-code[hidden] {
   display: none;
 }
-.mk-rail,
 .mk-nav,
 .mk-dialog,
 .mk-access form,
@@ -272,8 +271,8 @@
 .mk-access {
   margin: auto;
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  max-width: 1080px;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 400px;
   width: 91%;
   max-height: 93%;
   overflow: auto;
@@ -282,25 +281,12 @@
   background: var(--surface);
   box-shadow: var(--shadow-lg);
 }
-.mk-art {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  padding: 38px;
-  background: var(--color-selection-subtle);
-}
-.mk-art small,
 .mk-hero small {
   color: var(--user-accent-color, var(--color-accent));
   letter-spacing: 0.19em;
 }
-.mk-art h1 {
-  font-size: clamp(36px, 4.6vw, 62px);
-  margin-top: 8px;
-  letter-spacing: -0.055em;
-}
 .mk-access form {
-  padding: clamp(25px, 4vw, 60px);
+  padding: var(--command-content-inset);
   gap: 14px;
   align-self: center;
 }
@@ -319,25 +305,6 @@
 .mk-access button {
   min-height: 40px;
 }
-.mk-rail {
-  width: 214px;
-  flex: none;
-  padding: 18px 12px 12px;
-  background: var(--age-surface);
-  border-right: 1px solid var(--line);
-  overflow: auto;
-  gap: 4px;
-}
-.mk-rail small {
-  margin: 22px 10px 7px;
-}
-.mk-rail small:first-child {
-  margin-top: 0;
-}
-.mk-rail select {
-  font-weight: 600;
-}
-.mk-rail > button,
 .mk-profile button {
   background: transparent;
   justify-content: space-between;
@@ -345,32 +312,9 @@
   color: var(--color-content);
   text-align: left;
 }
-.mk-rail b {
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.mk-rail .mk-actions {
-  gap: 4px;
-  margin-top: 4px;
-}
-.mk-rail .mk-actions button {
-  flex: 1;
-  padding: 7px 4px;
-  font-size: var(--age-label);
-  white-space: nowrap;
-}
-.mk-rail .mk-actions svg {
-  display: none;
-}
-.mk-rail [aria-current],
-.mk-nav [aria-current] {
-  color: var(--brand);
-  background: var(--color-selection);
-}
 .mk-profile {
-  border-top: 1px solid var(--line);
-  margin-top: auto;
-  padding: 12px 0 0 8px;
+  margin-left: auto;
+  overflow-wrap: anywhere;
   justify-content: space-between;
   gap: 4px;
   font-size: 12px;
@@ -599,9 +543,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
-  .mk-rail {
-    width: 190px;
-  }
   .mk-stats svg {
     display: none;
   }
@@ -609,20 +550,6 @@
     padding: 9px;
     gap: 6px;
   }
-  .mk-rail .mk-actions button {
-    font-size: var(--age-caption);
-  }
-}
-.mk-rail > button {
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-}
-.mk-rail > button b {
-  margin-left: auto;
-}
-.mk-rail > button svg {
-  opacity: 0.85;
 }
 .age-editor:not([hidden]) {
   display: contents;
@@ -630,11 +557,11 @@
 .age-editor[hidden] {
   display: none;
 }
-.mk-root[data-expanded="false"] {
+.mk-title {
   height: auto;
   flex: none;
 }
-.mk-root[data-expanded="true"] {
+.mk-panel {
   flex: 1;
   min-height: 0;
 }
@@ -719,5 +646,65 @@
 @media (max-height: 530px) {
   .age-files {
     display: none;
+  }
+}
+.mk-project-name {
+  color: var(--muted);
+  max-width: 40vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: transparent;
+}
+.mk-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sidebar-control-gap);
+  margin-bottom: var(--command-content-inset);
+}
+.mk-panel {
+  container-type: inline-size;
+  overflow: hidden;
+}
+.mk-tools select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+@container (width < 680px) {
+  .mk-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sidebar-control-gap);
+  }
+  .mk-tools time,
+  .mk-stats svg {
+    display: none;
+  }
+  .mk-stats {
+    gap: var(--sidebar-control-gap);
+  }
+  .mk-stats button {
+    flex-direction: column;
+    padding: var(--sidebar-content-inset);
+    gap: var(--sidebar-control-gap);
+    font-size: var(--age-label);
+  }
+  .mk-stage {
+    padding-inline: var(--floating-content-inset);
+  }
+  .mk-hero {
+    padding: var(--command-content-inset);
+    min-height: auto;
+  }
+  .mk-hero :is(h1, p) {
+    max-width: 100%;
+  }
+  .mk-account button {
+    padding: var(--sidebar-content-inset);
   }
 }

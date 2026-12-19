@@ -78,3 +78,7 @@ Integrated the agent pane and local game preview in AGE. Added Git review, prefe
 ## 2026-12-19 — Agent-first desktop
 
 Restored MonoCode’s neutral defaults and applied shared theme tokens to the game workspace, review and team screens. Removed the startup artwork from the layout. Added tests for on-demand previews and component palette literals. The frontend and Tauri debug build succeeded, 118 focused tests passed and a fresh Linux profile opened with the full agent session visible. The native check covered the default dark theme. Live engine streaming remains pending.
+
+## 2026-12-19 — Unified desktop workspace
+
+Removed the Game and Game desk tabs. The shared project sidebar opens team pages alongside the existing agent session. Ctrl+Shift+K toggles the project panel. Checked TypeScript, the frontend build and Tauri debug build. All 119 focused tests passed, including draft preservation, panel switching, preview restoration and review permissions. Verified startup and the project sign-in panel in a 917-pixel-wide Linux window. Signed-in navigation used a mocked bridge in tests. Local folders and shared project selection remain independent.
