@@ -1,0 +1,26 @@
+[package]
+name = "mcp"
+description = "Makria MCP server (stdio): exposes Studio knowledge and actions to a coding-agent harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "makria-mcp"
+path = "src/bin/makria-mcp.rs"
+
+[dependencies]
+contracts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

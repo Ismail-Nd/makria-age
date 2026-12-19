@@ -1,0 +1,29 @@
+[package]
+name = "runner"
+description = "Makria Runner: drives a member's own coding-agent harness (Claude Code / Codex) for Studio agent runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "makria-runner"
+path = "src/bin/makria-runner.rs"
+
+[dependencies]
+contracts.workspace = true
+mcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
