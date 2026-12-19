@@ -1,0 +1,308 @@
+use super::*;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/projects", get(list).post(create))
+        .route("/projects/{p}", get(project))
+        .route("/projects/{p}/members", get(members))
+        .route("/projects/{p}/roles", get(roles).post(new_role))
+        .route(
+            "/projects/{p}/roles/{r}",
+            get(role).patch(edit_role).delete(delete_role),
+        )
+        .route("/projects/{p}/invitations", post(invite))
+        .route("/invitations/{token}/accept", post(accept))
+}
+
+#[derive(Deserialize)]
+struct NewProject {
+    name: String,
+    slug: Option<String>,
+    #[serde(default)]
+    description: String,
+    game_repo: Option<String>,
+}
+
+async fn create(State(a): State<App>, h: Human, Json(b): Json<NewProject>) -> ResultApi {
+    nonempty(&b.name)?;
+    let slug = b.slug.unwrap_or_else(|| Uuid::new_v4().to_string());
+    nonempty(&slug)?;
+    let mut tx = a.db.begin().await?;
+    let (id, v): (Uuid, Value) = sqlx::query_as(
+        "INSERT INTO projects(name,slug,description,game_repo) VALUES($1,$2,$3,$4)
+        RETURNING id,to_jsonb(projects)-'next_task'",
+    )
+    .bind(&b.name)
+    .bind(slug)
+    .bind(b.description)
+    .bind(b.game_repo)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO project_members(project_id,user_id) VALUES($1,$2)")
+        .bind(id)
+        .bind(h.user)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "WITH admin AS (INSERT INTO roles(project_id,name,permissions)
+             VALUES($1,'Director',ARRAY[$2]) RETURNING id)
+             INSERT INTO member_roles SELECT $1,m.id,admin.id FROM project_members m,admin WHERE
+             m.project_id=$1",
+    )
+    .bind(id)
+    .bind(perm::PROJECT_ADMIN)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO roles(project_id,name,permissions) VALUES($1,'Contributor',$2)")
+        .bind(id)
+        .bind([
+            perm::TASK_CREATE,
+            perm::TASK_ASSIGN,
+            perm::ARTIFACT_PROPOSE,
+            perm::AGENT_CONFIGURE_OWN,
+            perm::AGENT_RUN_OWN,
+        ])
+        .execute(&mut *tx)
+        .await?;
+    let mut p = Project::load(tx, id, h.user).await?;
+    p.emit(ev::PROJECT_CREATED, "project", id, json!({"name":b.name}))
+        .await?;
+    p.finish(v).await
+}
+
+async fn list(State(a): State<App>, h: Human) -> ResultApi {
+    Ok(Json(json!(
+        sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(p)-'next_task' FROM projects p JOIN project_members m ON
+             m.project_id=p.id
+             WHERE m.user_id=$1 AND m.status='active' ORDER BY p.name",
+        )
+        .bind(h.user)
+        .fetch_all(&a.db)
+        .await?
+    )))
+}
+
+async fn project(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, false).await?;
+    Ok(Json(
+        sqlx::query_scalar("SELECT to_jsonb(p)-'next_task' FROM projects p WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *p.tx)
+            .await?,
+    ))
+}
+
+async fn members(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, false).await?;
+    Ok(Json(json!(
+        sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_object('id',m.id,'name',u.name,'user_id',u.id,
+             'role_ids',ARRAY(SELECT role_id FROM member_roles WHERE member_id=m.id)) FROM
+             project_members m JOIN users u ON u.id=m.user_id
+             WHERE m.project_id=$1 AND m.status='active' ORDER BY u.name",
+        )
+        .bind(id)
+        .fetch_all(&mut *p.tx)
+        .await?
+    )))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Role {
+    name: Option<String>,
+    description: Option<String>,
+    responsibilities: Option<String>,
+    permissions: Option<Vec<String>>,
+}
+
+impl Role {
+    fn validate(&self) -> ResultApi<()> {
+        if let Some(name) = &self.name {
+            nonempty(name)?;
+        }
+        for s in self.permissions.iter().flatten() {
+            let valid = matches!(
+                s.as_str(),
+                perm::PROJECT_ADMIN
+                    | perm::MEMBER_INVITE
+                    | perm::TASK_CREATE
+                    | perm::TASK_ASSIGN
+                    | perm::ARTIFACT_PROPOSE
+                    | perm::AGENT_CONFIGURE_OWN
+                    | perm::AGENT_RUN_OWN
+                    | perm::PR_MERGE
+            ) || s
+                .strip_prefix("artifact.approve:")
+                .is_some_and(|t| t == "*" || decode::<contracts::ArtifactType>(json!(t)).is_ok());
+            if !valid {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn roles(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, false).await?;
+    Ok(Json(json!(
+        sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(r) FROM roles r WHERE project_id=$1 ORDER BY name"
+        )
+        .bind(id)
+        .fetch_all(&mut *p.tx)
+        .await?
+    )))
+}
+
+async fn role(State(a): State<App>, h: Human, Path((id, r)): Path<(Uuid, Uuid)>) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, false).await?;
+    Ok(Json(
+        sqlx::query_scalar("SELECT to_jsonb(r) FROM roles r WHERE project_id=$1 AND id=$2")
+            .bind(id)
+            .bind(r)
+            .fetch_one(&mut *p.tx)
+            .await?,
+    ))
+}
+
+async fn new_role(
+    State(a): State<App>,
+    h: Human,
+    Path(id): Path<Uuid>,
+    Json(b): Json<Role>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    b.validate()?;
+    let (r, v): (Uuid, Value) = sqlx::query_as(
+        "INSERT INTO roles(project_id,name,description,responsibilities,permissions)
+        VALUES($1,$2,$3,$4,$5) RETURNING id,to_jsonb(roles)",
+    )
+    .bind(id)
+    .bind(b.name.ok_or(INVALID)?)
+    .bind(b.description.unwrap_or_default())
+    .bind(b.responsibilities.unwrap_or_default())
+    .bind(b.permissions.unwrap_or_default())
+    .fetch_one(&mut *p.tx)
+    .await?;
+    p.emit("role.created", "role", r, v.clone()).await?;
+    p.finish(v).await
+}
+
+async fn edit_role(
+    State(a): State<App>,
+    h: Human,
+    Path((id, r)): Path<(Uuid, Uuid)>,
+    Json(b): Json<Role>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    b.validate()?;
+    let v:Value=sqlx::query_scalar(
+            "UPDATE roles SET name=coalesce($3,name),description=coalesce($4,description),
+             responsibilities=coalesce($5,responsibilities),permissions=coalesce($6,permissions),updated_at=now()
+             WHERE project_id=$1 AND id=$2 RETURNING to_jsonb(roles)",
+        ).bind(id).bind(r).bind(b.name).bind(b.description)
+        .bind(b.responsibilities).bind(b.permissions).fetch_one(&mut *p.tx).await?;
+    let admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM project_members m JOIN member_roles mr ON mr.member_id=m.id
+             JOIN roles r ON r.id=mr.role_id WHERE m.project_id=$1 AND m.status='active' AND
+             $2=ANY(r.permissions))",
+    )
+    .bind(id)
+    .bind(perm::PROJECT_ADMIN)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if !admin {
+        return Err(CONFLICT);
+    }
+    p.emit("role.updated", "role", r, v.clone()).await?;
+    p.finish(v).await
+}
+
+async fn delete_role(
+    State(a): State<App>,
+    h: Human,
+    Path((id, r)): Path<(Uuid, Uuid)>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    sqlx::query("DELETE FROM roles WHERE project_id=$1 AND id=$2 RETURNING id")
+        .bind(id)
+        .bind(r)
+        .fetch_one(&mut *p.tx)
+        .await?;
+    p.emit("role.deleted", "role", r, json!({})).await?;
+    p.finish(json!({"id":r})).await
+}
+
+#[derive(Deserialize)]
+struct Invite {
+    #[serde(default)]
+    role_ids: Vec<Uuid>,
+}
+
+async fn invite(
+    State(a): State<App>,
+    h: Human,
+    Path(id): Path<Uuid>,
+    Json(b): Json<Invite>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::MEMBER_INVITE)?;
+    for role in &b.role_ids {
+        let rights: Vec<String> =
+            sqlx::query_scalar("SELECT permissions FROM roles WHERE project_id=$1 AND id=$2")
+                .bind(id)
+                .bind(role)
+                .fetch_one(&mut *p.tx)
+                .await?;
+        for right in rights {
+            p.require(&right)?
+        }
+    }
+    let token = auth::token();
+    let invitation: Uuid = sqlx::query_scalar(
+        "INSERT INTO invitations(project_id,token_hash,role_ids) VALUES($1,$2,$3) RETURNING id",
+    )
+    .bind(id)
+    .bind(auth::hash(&token))
+    .bind(b.role_ids)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    p.emit("invitation.created", "invitation", invitation, json!({}))
+        .await?;
+    p.finish(json!({"id":invitation,"token":token})).await
+}
+
+async fn accept(State(a): State<App>, h: Human, Path(token): Path<String>) -> ResultApi {
+    let mut tx = a.db.begin().await?;
+    let (id, roles): (Uuid, Vec<Uuid>) = sqlx::query_as(
+        "UPDATE invitations SET used_by=$2,used_at=now()
+        WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() RETURNING project_id,role_ids",
+    )
+    .bind(auth::hash(&token))
+    .bind(h.user)
+    .fetch_one(&mut *tx)
+    .await?;
+    lock_project(&mut tx, id).await?;
+    let member: Uuid = sqlx::query_scalar(
+        "INSERT INTO project_members(project_id,user_id) VALUES($1,$2) RETURNING id",
+    )
+    .bind(id)
+    .bind(h.user)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO member_roles SELECT $1,$2,unnest($3::uuid[])")
+        .bind(id)
+        .bind(member)
+        .bind(roles)
+        .execute(&mut *tx)
+        .await?;
+    let mut p = Project::load(tx, id, h.user).await?;
+    p.emit(ev::MEMBER_JOINED, "member", member, json!({}))
+        .await?;
+    p.finish(json!({"id":member,"project_id":id})).await
+}

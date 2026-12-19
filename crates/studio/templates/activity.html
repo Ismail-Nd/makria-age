@@ -1,0 +1,8 @@
+{% for item in items %}
+<article class="log">
+<span class="avatar {{ item.kind }}">{% if item.kind=="agent" %}AI{% else %}H{% endif %}</span>
+<div><b>{{ item.actor }}</b> <span>{{ item.action }}</span>
+{% if item.entity_type=="run" %}<a href="/runs/{{ item.entity_id }}">{{ item.detail }} ↗</a>{% else %}<p>{{ item.detail }}</p>{% endif %}
+</div><time>{{ item.stamp }}</time>
+</article>
+{% else %}<p>New studio events will appear here.</p>{% endfor %}
