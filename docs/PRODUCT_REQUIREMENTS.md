@@ -191,3 +191,7 @@ MAKRIA GAME STUDIO
 ## Project repository acceptance
 
 A member can link, replace, reopen and forget a local Git checkout per project. Invalid roots or conflicting GitHub origins leave the existing link intact. Only admins may change the team repository. Local folder paths stay off the repository API.
+
+## Device sync acceptance
+
+A member can clone and open a shared game, opt into further clones for the same owner, receive commits and publish an approved branch. Background sync must preserve unsaved work and stop on divergent history. A second Linux client can use a shared Studio service without a separate local database.

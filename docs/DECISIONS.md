@@ -126,3 +126,7 @@ Replace the Game and Game desk tabs with a single project sidebar. Reuse the cen
 ## ADR-024 — Project repository links
 
 Keep the local Git root in desktop storage scoped to the project and member. Store only an optional GitHub owner/name on the shared project. Require an admin and explicit confirmation to share or clear it from AGE. Use a compare-and-set update with an activity event. A local Git project needs no GitHub account.
+
+## ADR-025 — Branch sync and shared Studio access
+
+Use Git for versioned game files and one Studio database for project metadata. Restrict automatic checkout creation to an explicitly approved GitHub owner and local profile. Automatic publishing requires session approval for a specific repository and branch. Refuse non-fast-forward histories. Use optional SSH loopback forwarding for trusted development devices.

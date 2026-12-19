@@ -2,7 +2,7 @@
 use crate::fs::{expand_home, git_stdout, path_to_js};
 use std::path::Path;
 
-fn github_slug(url: &str) -> Option<String> {
+pub(super) fn github_slug(url: &str) -> Option<String> {
     let raw = [
         "https://github.com/",
         "git@github.com:",
@@ -37,7 +37,7 @@ pub struct Checkout {
     github: Option<String>,
 }
 
-fn inspect(path: &Path) -> Result<Checkout, String> {
+pub(super) fn inspect(path: &Path) -> Result<Checkout, String> {
     let error = "Choose the root folder of an existing Git checkout.";
     if !path.is_absolute() || !path.join(".git").exists() {
         return Err(error.into());

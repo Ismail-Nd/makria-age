@@ -86,3 +86,7 @@ Removed the Game and Game desk tabs. The shared project sidebar opens team pages
 ## 2026-12-19 — Project repository linking
 
 Added checkout selection, per-member restoration, optional team GitHub origin and audited admin updates. Tested the API against PostgreSQL, inspected a temporary Git checkout, verified project switching and origin mismatch handling with mocked native calls, and rebuilt the desktop. The owner will select the real game checkout in AGE. Multi-device use and remote reachability remain unverified.
+
+## 2026-12-19 — Repository synchronization
+
+Added clone-and-link, opt-in cloning by owner, one-minute branch sync and a Linux SSH launcher mode. Checked 127 UI tests, 6 focused native tests, TypeScript and the Tauri debug build. Two temporary Git checkouts exchanged commits against a local bare remote. Verified divergence, dirty files and origin mismatch behavior. An ephemeral SSH tunnel reached the local Studio readiness endpoint and closed on exit. No real GitHub push, external SSH host or physical second device was used.

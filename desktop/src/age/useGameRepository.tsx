@@ -1,3 +1,4 @@
+import { useGameSync } from "./useGameSync";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
@@ -15,6 +16,8 @@ type Options = {
   admin: boolean;
   cwd: string;
   busy: boolean;
+  paused?: boolean;
+  profile?: string;
   select: (root: string) => void;
   update: (slug: string | null) => Promise<void>;
 };
@@ -30,6 +33,8 @@ export function useGameRepository({
   admin,
   cwd,
   busy,
+  paused = false,
+  profile,
   select,
   update,
 }: Options) {
@@ -42,11 +47,72 @@ export function useGameRepository({
   const latest = useRef({ select, cwd });
   latest.current = { select, cwd };
   const prior = useRef("");
+  const owner = shared?.split("/")[0];
+  const preference =
+    profile && owner
+      ? "age.clone.v1." + JSON.stringify([profile, owner.toLowerCase()])
+      : "";
+  const [autoClone, setAutoClone] = useState(false);
+  const [cloning, setCloning] = useState(false);
+  const [ssh, setSsh] = useState(false);
+  const [remember, setRemember] = useState(false);
+  async function clone(parent: string, useSSH: boolean, save: boolean) {
+    if (
+      !shared ||
+      !key ||
+      !/^[a-zA-Z0-9-]+\/(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/.test(shared)
+    )
+      return;
+    const ticket = ++generation.current;
+    setCloning(true);
+    setError("");
+    try {
+      const url =
+        (useSSH ? "git@github.com:" : "https://github.com/") + shared + ".git";
+      const path = await invoke<string>("clone_repo", { url, parent });
+      if (ticket !== generation.current) return;
+      const repo = await inspect(path);
+      if (ticket !== generation.current) return;
+      if (!matches(repo, shared))
+        throw new Error("Unexpected repository origin.");
+      localStorage.setItem(key, repo.root);
+      setSaved(repo.root);
+      setCheckout(repo);
+      if (save && preference) {
+        localStorage.setItem(
+          preference,
+          JSON.stringify({ parent, ssh: useSSH }),
+        );
+        setAutoClone(true);
+      }
+      latest.current.select(repo.root);
+    } catch {
+      if (ticket === generation.current)
+        setError(
+          "Clone failed. Check Git access and available space. If the folder already exists, choose it instead.",
+        );
+    } finally {
+      if (ticket === generation.current) setCloning(false);
+    }
+  }
+  async function chooseClone() {
+    const ticket = generation.current;
+    const folder = await open({
+      directory: true,
+      multiple: false,
+      title: "Clone " + shared + " into…",
+    });
+    if (folder && ticket === generation.current)
+      await clone(folder, ssh, remember);
+  }
   // Only a deliberate project switch restores focus. Background sync never changes folders.
   useEffect(() => {
     const ticket = ++generation.current;
     const switching = prior.current !== key;
     prior.current = key;
+    setAutoClone(false);
+    setCloning(false);
+    setRemember(false);
     setError("");
     setCheckout(undefined);
     setChecking(false);
@@ -55,6 +121,26 @@ export function useGameRepository({
     let path: string | null;
     try {
       path = localStorage.getItem(key);
+      const pref = preference && localStorage.getItem(preference);
+      if (pref) {
+        const choice = JSON.parse(pref);
+        if (
+          typeof choice?.parent === "string" &&
+          typeof choice.ssh === "boolean"
+        ) {
+          setAutoClone(true);
+          if (!path && switching) {
+            const timer = window.setTimeout(
+              () => void clone(choice.parent, choice.ssh, false),
+              0,
+            );
+            return () => {
+              window.clearTimeout(timer);
+              generation.current++;
+            };
+          }
+        }
+      }
     } catch {
       setError("Could not read local repository settings.");
       return;
@@ -87,7 +173,7 @@ export function useGameRepository({
     return () => {
       generation.current++;
     };
-  }, [key, shared]);
+  }, [key, shared, preference]);
 
   async function connect(path?: string) {
     const ticket = ++generation.current;
@@ -160,6 +246,11 @@ export function useGameRepository({
   function unlink() {
     try {
       localStorage.removeItem(key);
+      if (autoClone && preference) {
+        localStorage.removeItem(preference);
+        setAutoClone(false);
+        setRemember(false);
+      }
       generation.current++;
       setCheckout(undefined);
       setSaved("");
@@ -172,7 +263,13 @@ export function useGameRepository({
     !!checkout &&
     matches(checkout, shared) &&
     sameProjectPath(checkout.root, cwd);
-  const disabled = busy || checking;
+  const sync = useGameSync(
+    active && shared ? JSON.stringify([key, saved, shared]) : "",
+    saved,
+    shared ?? "",
+    busy || checking || paused,
+  );
+  const disabled = busy || checking || cloning || sync.running;
   const panel = (
     <section className="mk-repository" aria-label="Game repository">
       <header>
@@ -193,6 +290,53 @@ export function useGameRepository({
               : "Linked folder is inactive"}
         </small>
       )}
+      {shared && !saved && (
+        <div className="mk-sync">
+          <div className="mk-actions">
+            <button
+              className="mk-primary"
+              disabled={disabled}
+              onClick={() => void chooseClone()}
+            >
+              {cloning ? "Cloning…" : "Clone repository"}
+            </button>
+            <label>
+              <input
+                type="checkbox"
+                checked={ssh}
+                onChange={(e) => setSsh(e.target.checked)}
+              />
+              Use SSH
+            </label>
+          </div>
+          {preference && !autoClone && (
+            <label>
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              Automatically clone future projects from {owner} into this parent
+              folder
+            </label>
+          )}
+        </div>
+      )}
+      {autoClone && (
+        <div className="mk-actions">
+          <button
+            disabled={disabled}
+            onClick={() => {
+              localStorage.removeItem(preference);
+              setAutoClone(false);
+              setRemember(false);
+            }}
+          >
+            Stop auto-cloning from {owner}
+          </button>
+        </div>
+      )}
+      {sync.controls}
       {error && (
         <p className="mk-error" role="alert">
           {error}
@@ -236,6 +380,9 @@ export function useGameRepository({
   return {
     panel,
     active,
+    revision: sync.revision,
+    auto: sync.automatic,
+    syncFailed: sync.failed,
     mismatch: checking || ((!!saved || !!shared) && !active),
   };
 }

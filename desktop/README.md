@@ -13,7 +13,7 @@ desktop/install-launcher.sh
 desktop/start.sh
 ```
 
-The Linux menu entry launches the current checkout. Reinstall it after moving the project. AGE retains the pilot's application identifier so existing sessions and settings stay available. The script reuses the local API or starts it on loopback. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. Development profiles are private to this installation. No browser interface or model API key is required.
+The Linux menu entry launches the current checkout. Reinstall it after moving the project. AGE retains the pilot's application identifier so existing sessions and settings stay available. The script reuses the local API or starts it on loopback. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. Development profiles belong to the connected Studio service. No browser interface or model API key is required.
 
 ## Link a game repository
 
@@ -21,6 +21,28 @@ The Linux menu entry launches the current checkout. Reinstall it after moving th
 2. Under **Game repository**, choose **Choose folder** and select an existing Git checkout root, or choose **Link current folder**. AGE checks the folder with Git and remembers it on this device per project and member. Returning to the project restores its folder. **Unlink folder** forgets the mapping and leaves the files in place.
 3. A project admin can optionally share the GitHub owner/name from a recognized HTTPS or SSH origin after confirmation. When a team repository is set, choose a checkout with that origin. Each teammate supplies their own folder. **Remove team link** clears the shared identifier while preserving local folders.
 4. If you switch folders, use **Check repository** and **Open linked folder** to return. AGE hides Plan to task for a mismatched linked project. Local-only Git checkouts work without GitHub. Linking does not clone, push, or upload the checkout.
+
+## Sync a game across devices
+
+Each device needs Git access to the same GitHub repository. Set up your Git credentials independently on each device. Install Git LFS if your game uses it. Your team admin can share the origin in **Overview → Game repository**.
+
+1. On a new device, select the shared project. Choose **Clone repository** and pick a parent folder. HTTPS is the default. Select **Use SSH** for Git SSH access. AGE verifies the origin, saves the checkout and opens it. Existing destinations are left alone. Use **Choose folder** for an existing clone.
+2. To automate future clones, check the owner-specific option before cloning. AGE remembers the parent folder and protocol for this local profile and GitHub owner. Opening another matching project without a linked checkout triggers a clone. **Stop auto-cloning** clears that preference. Unlinking a folder also clears its owner preference.
+3. Create and review commits using your IDE or developer tools. **Get updates** receives fast-forward changes. **Push commits** requests confirmation and can publish a new branch. The Git server controls write access and branch protections.
+4. **Enable auto-sync** approves the current branch for this session. AGE immediately checks the remote, then checks every minute while active. It receives fast-forwards and pushes committed changes. Enable on each device using the same branch. Switching projects or leaving the linked checkout clears the approval. **Stop auto-sync** stops future checks. A Git operation already underway may finish.
+5. Sync waits during agent work. Commit or stash dirty files before trying again. Resolve diverged branches in your IDE. AGE never automatically stages, commits, force-pushes or resolves conflicts. Use a feature branch and required reviews for important changes.
+
+### Use one Studio service on two Linux devices
+
+Git moves game commits. A shared Studio service keeps tasks, member lists, reviews and project links together. Keep the host service running on loopback. On a second device with AGE built and an existing trusted SSH config alias for that host, run the following from the repository root.
+
+```sh
+AGE_STUDIO_SSH=studio-host desktop/start.sh
+```
+
+Replace `studio-host` with your alias. This requires a verified host key, noninteractive SSH authentication and permission to forward to the host’s loopback Studio port. The launcher forwards local port 18181 to the host’s port 8181. Override them with `MAKRIA_DESKTOP_PORT` and `AGE_STUDIO_REMOTE_PORT`. It closes the tunnel on exit and stops if the remote service cannot be reached. Restart the launcher to reconnect after tunnel failure.
+
+Sign in with your own alias and join the project by invitation. The desktop refreshes visible project data every 15 seconds outside dialogs and mutations. This uses the host database. It does not merge separate databases, credentials, private chat histories or uncommitted files. Development aliases are impersonable. Use this mode only on trusted devices with trusted collaborators.
 
 ## Working with a game
 

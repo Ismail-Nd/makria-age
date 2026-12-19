@@ -52,3 +52,7 @@ The source fork and plan-to-task workflow are in place. Per-member checkout link
 ## Unified desktop workspace
 
 On-demand local image previews, full-width agent sessions, read-only Git review and IDE handoff are available. Next verify launch against an installed engine, verify two independent game checkouts on separate devices, and connect engine captures to the selected session.
+
+## Device sync pilot
+
+Clone and branch sync are implemented. Next validate protected branches, Git LFS and SSH reconnection on two physical machines. Production identity and Windows packaging remain pending.

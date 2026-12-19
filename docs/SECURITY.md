@@ -41,3 +41,7 @@ Play runs project code with the desktop user’s permissions. The main window re
 ## Local repository boundary
 
 The native inspector accepts Git checkout roots and returns only the root and an optional GitHub slug. The shared API accepts only owner/name or null. A matching remote string is a convenience check and does not prove repository ownership or content integrity. Local storage is visible to users of the same OS profile. No repository credentials or file access are granted to the shared runner by this link.
+
+## Automatic Git operations
+
+Only enable automatic cloning for trusted GitHub owners. Existing local Git credentials, hooks, filters and LFS configuration apply. Auto-sync can push any committed changes on the approved branch. Configure server-side branch protection and human review. SSH forwarding authenticates a device to an SSH host. It does not authenticate development aliases within AGE. Do not expose development login to untrusted users.

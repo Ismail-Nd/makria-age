@@ -101,3 +101,7 @@ Use a trusted local development machine. Build both executables with `cargo buil
 The opt-in command `python3 scripts/check-runner.py` uses a local dev login, creates a new Review lab project, runs Codex once and checks the timeline and unapproved proposal. It leaves the project visible under the alias `makria-test`. Normal Cargo tests never invoke a model.
 
 This adapter supports knowledge search, artifact reading and proposing versions. It rejects repository work. Messages, asking the owner, continuous polling, fallback and automatic retries remain separate work. A successful run submits the response for review. A proposal is a separate record created only if the tool succeeds.
+
+## Second device
+
+Follow the [desktop sync guide](../desktop/README.md#sync-a-game-across-devices). Run scripts/check-studio-tunnel.sh on Linux with Studio listening on port 8181 to test loopback forwarding and cleanup. The test launches a temporary SSH server with ephemeral keys and no shell sessions.

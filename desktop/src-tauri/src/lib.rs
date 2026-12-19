@@ -2,6 +2,7 @@ use tauri::Manager;
 mod makria;
 mod game_launch;
 mod game_repository;
+mod game_sync;
 
 mod account_identity;
 mod artifacts;
@@ -318,6 +319,8 @@ pub fn run() {
             makria::extract_age_plan,
             game_launch::play_game,
             game_repository::inspect_game_repository,
+            game_sync::game_sync,
+            game_sync::game_branch,
             mobile_access::mobile_status,
             mobile_access::mobile_configure,
             mobile_access::mobile_invite,

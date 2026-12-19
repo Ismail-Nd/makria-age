@@ -4577,7 +4577,7 @@ fn git_cmd_for_args_with_path(args: &[&str], gui_path: impl FnOnce() -> String) 
     cmd
 }
 
-fn git_cmd_for_args(args: &[&str]) -> Command {
+pub(crate) fn git_cmd_for_args(args: &[&str]) -> Command {
     git_cmd_for_args_with_path(args, crate::harness::gui_search_path)
 }
 

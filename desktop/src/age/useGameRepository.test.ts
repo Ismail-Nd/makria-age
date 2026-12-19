@@ -126,3 +126,107 @@ it("discards an inspection that finishes after the project changes", async () =>
   expect(defaults.select).not.toHaveBeenCalled();
   expect(localStorage.length).toBe(0);
 });
+
+it("clones a team project, verifies the origin and scopes future auto-clones to the approved owner", async () => {
+  const opts = { profile: "designer", shared: "team/harbor" };
+  await render(opts);
+  vi.mocked(open).mockResolvedValue("/games");
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "clone_repo")
+      return (args as { url: string }).url.includes("ridge")
+        ? "/games/ridge"
+        : checkout.root;
+    return (args as { cwd: string }).cwd === "/games/ridge"
+      ? { root: "/games/ridge", github: "team/ridge" }
+      : checkout;
+  });
+  const boxes = host.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"]',
+  );
+  await act(async () => boxes[1].click());
+  await click("Clone repository");
+  expect(invoke).toHaveBeenCalledWith("clone_repo", {
+    url: "https://github.com/team/harbor.git",
+    parent: "/games",
+  });
+  expect(defaults.select).toHaveBeenCalledWith(checkout.root);
+  await render({ ...opts, project: "two", shared: "elsewhere/ridge" });
+  expect(host.textContent).not.toContain("Stop auto-cloning");
+  await render({ ...opts, project: "three", shared: "team/ridge" });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(defaults.select).toHaveBeenCalledWith("/games/ridge");
+  expect(open).toHaveBeenCalledTimes(1);
+  await click("Stop auto-cloning from team");
+  await render({ ...opts, project: "four" });
+  expect(host.textContent).not.toContain("Stop auto-cloning");
+});
+
+it("cancels a push without sending commits and supports receive-only sync", async () => {
+  const opts = { shared: checkout.github, cwd: checkout.root };
+  await render(opts);
+  await click("Link current folder");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "game_branch" ? "main" : "updated",
+  );
+  vi.mocked(ask).mockResolvedValueOnce(false);
+  await click("Push commits");
+  expect(invoke).not.toHaveBeenCalledWith("game_sync", expect.anything());
+  await click("Get updates");
+  expect(invoke).toHaveBeenCalledWith("game_sync", {
+    cwd: checkout.root,
+    repo: checkout.github,
+    branch: "main",
+    push: false,
+    create: false,
+  });
+  expect(host.textContent).toContain("Received commits");
+  vi.mocked(ask).mockResolvedValueOnce(true);
+  await click("Push commits");
+  expect(invoke).toHaveBeenLastCalledWith(
+    "game_sync",
+    expect.objectContaining({ push: true, create: true }),
+  );
+});
+
+it("pins automatic pushes to the approved branch and pauses while an agent works", async () => {
+  const opts = { shared: checkout.github, cwd: checkout.root };
+  await render(opts);
+  await click("Link current folder");
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "game_branch" ? "world" : "pushed",
+  );
+  vi.mocked(ask).mockResolvedValue(true);
+  vi.useFakeTimers();
+  const ticks = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "game_sync");
+  const minute = async () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+  try {
+    await click("Enable auto-sync");
+    expect(ticks()).toHaveLength(1);
+    expect(ticks()[0][1]).toMatchObject({
+      push: true,
+      create: false,
+      branch: "world",
+    });
+    await render({ ...opts, paused: true });
+    await minute();
+    expect(ticks()).toHaveLength(1);
+    await render(opts);
+    await minute();
+    expect(ticks()).toHaveLength(2);
+    await click("Stop auto-sync");
+    await minute();
+    expect(ticks()).toHaveLength(2);
+    await click("Enable auto-sync");
+    await render({ ...opts, project: "two" });
+    await minute();
+    expect(ticks()).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

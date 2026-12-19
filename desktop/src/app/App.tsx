@@ -14190,7 +14190,7 @@ function Workspace({
                 : "bg-background-base"
           }`}
         >
-          <GameDesk cwd={sidebarCwd} selectFolder={onSelectProject} enabled={hasDesk} gameActive={stage} onGame={returnToGame}
+          <GameDesk agentBusy={busySessionIds.size > 0} cwd={sidebarCwd} selectFolder={onSelectProject} enabled={hasDesk} gameActive={stage} onGame={returnToGame}
             onTools={()=>setShowTools(true)}
             blocks={chromeSurfaceOpen || monoCovers ? undefined : active?.blocks}>
           <div className="age-editor" data-game={stage}>

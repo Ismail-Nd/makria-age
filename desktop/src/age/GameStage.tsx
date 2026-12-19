@@ -153,7 +153,7 @@ export function GameStage({
     return () => {
       live = false;
     };
-  }, [cwd, sync, local]);
+  }, [cwd, sync, local, workspace?.revision]);
   useEffect(() => {
     if (panel) return;
     function escape(e: KeyboardEvent) {

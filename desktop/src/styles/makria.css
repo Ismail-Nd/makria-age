@@ -735,3 +735,18 @@
   font-size: 0.8125rem;
   white-space: normal;
 }
+.mk-sync {
+  display: grid;
+  gap: var(--sidebar-control-gap);
+  padding-block: var(--sidebar-content-inset);
+  border-block: 1px solid var(--line);
+}
+.mk-shell .mk-sync label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.mk-shell .mk-sync input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--age-primary);
+}

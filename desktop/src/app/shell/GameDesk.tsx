@@ -117,6 +117,7 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="mk-empty">{children}</p>;
 }
 type WorkspaceProps = {
+  agentBusy?: boolean;
   cwd: string;
   selectFolder: (path: string) => void;
   children: ReactNode;
@@ -132,6 +133,7 @@ export function GameDesk({
   return enabled ? <TeamWorkspace {...props} /> : <>{props.children}</>;
 }
 function TeamWorkspace({
+  agentBusy,
   cwd,
   selectFolder,
   children,
@@ -206,6 +208,8 @@ function TeamWorkspace({
     member: desk?.member,
     shared: desk?.game_repo,
     admin: !!can("project.admin"),
+    profile: user,
+    paused: !!agentBusy || !!modal || !gameActive || !!error,
     cwd,
     select: selectFolder,
     busy,
@@ -858,6 +862,18 @@ function TeamWorkspace({
             </button>
           )}
           <div className="mk-drag" data-tauri-drag-region="" />
+          {gameActive && repository.auto && (
+            <button
+              className="age-tab"
+              title={repository.auto}
+              onClick={() => {
+                go("Overview");
+                setOpenDesk(true);
+              }}
+            >
+              {repository.syncFailed ? "Sync paused" : "Auto-sync"}
+            </button>
+          )}
           {gameActive && repository.mismatch && (
             <button
               className="age-tab"
@@ -910,7 +926,14 @@ function TeamWorkspace({
           </button>
         </header>
       </div>
-      <WorkspacePanels.Provider value={{ navigation, panel, close: develop }}>
+      <WorkspacePanels.Provider
+        value={{
+          navigation,
+          panel,
+          close: develop,
+          revision: repository.revision,
+        }}
+      >
         <div className="contents" inert={!!modal}>
           {children}
         </div>

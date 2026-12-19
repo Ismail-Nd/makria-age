@@ -94,3 +94,7 @@ Microservices, message brokers (Kafka/NATS/Redis), Kubernetes, vector databases,
 ## Repository selection
 
 The desktop verifies a selected checkout root with local Git and reads origin without network access. Switching projects restores the verified folder through the existing editor selection handler. Background refresh leaves the active folder alone. Shared project metadata is separate from the local checkout.
+
+## Synchronization
+
+The active workspace schedules a one-minute branch check after approval. Rust checks the origin fetch and push URLs, branch, worktree and history before a fast-forward or a non-forced push. The desktop rescans game files after incoming updates. A second Linux installation can connect to the same Rust API over an SSH tunnel. The existing desk snapshot remains the source of project state.
