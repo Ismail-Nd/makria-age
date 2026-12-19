@@ -1,10 +1,10 @@
-# Makria Studio for Linux
+# AGE — Agentic Game Environment by Makria Labs
 
-Launch **Makria Studio** from your app menu or run `desktop/start.sh`. The Tauri app owns the full interface. Its production workspace opens by default. Sign in with a local development alias or open the code workspace directly. Use Ctrl+Shift+K to switch modes while preserving open sessions. The Studio and agent tools appear in one window. Local coding sessions still have their own context and do not automatically execute queued project tasks.
+AGE is a desktop environment for collaborative game development. The editor starts directly. Choose **Game desk** or press **Ctrl+Shift+K** to open your team's projects. Sign in with a local development alias. The editor keeps its sessions mounted while you work with the team.
 
-## Build
+## Build on Linux
 
-Follow [local setup](../docs/DEVELOPMENT_SETUP.md) for PostgreSQL and the private environment file. Install Git, Node, npm, curl, Rust, rsvg-convert and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the root.
+Follow [local setup](../docs/DEVELOPMENT_SETUP.md) to prepare PostgreSQL and the private environment file. Install Git, Node, npm, curl, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the repository root.
 
 ```sh
 cargo build --workspace
@@ -13,16 +13,17 @@ desktop/install-launcher.sh
 desktop/start.sh
 ```
 
-The launcher points at the current checkout. Reinstall it after moving the project. The script reuses a compatible local API or starts the API on loopback for this session. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. The API has no browser UI. The desktop client supports development profiles only. Keep the deployment private.
+The Linux menu entry launches the current checkout. Reinstall it after moving the project. AGE retains the pilot's application identifier so existing sessions and settings stay available. The script reuses the local API or starts it on loopback. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. Development profiles are private to this installation. No browser interface or model API key is required.
 
-## Implementation
+## Working with a game
 
-The shell builds from [MonoCode 0.16.0](https://github.com/hardbeat920/monocode/tree/09d04436babb39ad72198cdf22f735067027fc04). See LICENSE and NOTICE for attribution. The generated checkout lives in .local/monocode. Change the tracked sources here and run desktop/build.sh to rebuild. The build uses pilot.patch only to migrate the previous local checkout.
+- Open a project folder. The blank session offers up to three shortcuts to root-level Unreal or Godot manifests, Godot scenes and Markdown guides. These open text in the editor. Binary assets are excluded.
+- Sign into the Game desk, select the destination project and return to the editor. Use your installed, signed-in coding harness. A new profile prefers Codex when available. Saved provider and project choices take precedence. Once the active session has a plan, members with task creation rights can select **Plan to task**.
+- Review the destination and edit the title, brief and assignment before **Save**. Cancel discards the draft. Only the saved task goes to the shared API. An editor folder and a team project are still selected independently.
+- The local runner remains responsible for queued jobs. Windows packaging, production identity and live engine control remain pending.
 
-MakriaStudio.tsx owns the desktop workspace and mounts the coding editor on demand. The Rust command in makria.rs restricts requests to the main window and a set of loopback API operations. Session cookies and CSRF tokens stay in Rust. Workspace activity refreshes every 15 seconds while active. No API key is needed.
+## Source ownership
 
-## Verification
+Change the tracked source in this directory directly. The build does not fetch or patch an upstream checkout. The Tauri entry point loads the editor, which owns GameDesk and sends plan selections to the shared task form. Sessions and CSRF tokens stay in the Rust bridge. See [UPSTREAM.md](UPSTREAM.md) for licensing and source revisions.
 
-From .local/monocode, run `npm test -- src/app/shell/MakriaStudio.test.ts` and `cargo test --locked -p monocode --lib makria::tests`. For an existing makria-test profile with a project on a running API, add the integration test with `cargo test --locked -p monocode --lib makria::live_desktop_session -- --ignored`. The test signs in, reads the project snapshot and signs out.
-
-Windows packaging, production sign-in and automatic job execution are pending.
+Run `npm test` and `cargo test --locked -p age-plan` from this directory. For the live bridge tests with an existing makria-test profile and project on a running API, use `cargo test --locked -p makria-age --lib makria:: -- --include-ignored`.

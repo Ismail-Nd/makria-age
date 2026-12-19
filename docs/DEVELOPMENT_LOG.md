@@ -66,3 +66,7 @@ Added an opt-in Rust loopback discovery example. Two protocol tests and the synt
 ## 2026-12-19 — Makria desktop redesign
 
 Replaced the separate HTML frontend and second desktop window with one Tauri interface. Added a project switcher, task editing, member and agent controls, version reviews, activity and run history. Reused the coding workspace in development mode. Added original Makria artwork and a Linux launcher. The Rust bridge tested read access with a live development profile. Automated tests cover protected project data, the absence of web pages, switching workspaces, preserving an editor draft and blocking approval of an owner's agent proposal. Local aliases and manual runner startup remain development limitations.
+
+## 2026-12-19 — AGE
+
+Imported the desktop source, removed build-time patches, moved the game desk into the editor and connected Codex plan parsing to T3 title extraction and the editable task form. Added game file shortcuts. Verified the Linux build, launch, parser and bridge with a local profile. Windows and live engine integration remain unverified.

@@ -1,5 +1,7 @@
 # Makria Studio architecture
 
+ADR-020 establishes AGE as the tracked editor fork. Workspace owns GameDesk. The local Rust parser extracts tagged Codex plans and the editor reads structured progress events. T3 Code title extraction prepares the editable brief. Saving invokes the existing task API. No upstream UI or build-time patch layer is required.
+
 The desktop window is the only user interface. The Tauri client renders the project desk and the coding workspace inside one shell. The React layer uses a Rust command with an allowlist of operations. The command holds the signed profile session in memory and talks to the loopback Axum API. The API owns PostgreSQL access, authorization and the event log. The runner and stdio MCP server are separate Rust executables. Studio pages, static file routes and the former secondary window were retired in ADR-019.
 
 See [desktop architecture and setup](../desktop/README.md). The remaining Phase 0 material records the earlier proposal. ADR-019 takes precedence over web interface and stack references below.

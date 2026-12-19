@@ -12,10 +12,10 @@ fi
 cat > "$entry" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Makria Studio
+Name=AGE — Makria Labs
 Comment=Develop a shared game with your team and personal agents
 Exec="$root/desktop/start.sh"
-Icon=$root/desktop/assets/makria.svg
+Icon=$root/desktop/public/age.svg
 Terminal=false
 Categories=Development;IDE;
 X-Makria-Launcher=true

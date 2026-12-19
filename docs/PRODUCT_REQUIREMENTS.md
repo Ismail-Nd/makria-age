@@ -1,5 +1,7 @@
 # Product Requirements Document — Makria Game Studio
 
+AGE opens in the editor. A member with task creation rights can review an agent plan, choose whether to share it and save an edited task in the selected game. Switching views preserves coding sessions. Existing local aliases remain development-only.
+
 | | |
 |---|---|
 | Version | 0.1 (Phase 0 draft) |

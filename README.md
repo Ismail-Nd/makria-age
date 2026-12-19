@@ -1,8 +1,8 @@
-# Makria Game Studio
+# AGE — Agentic Game Environment by Makria Labs
 
 A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a shared game repository.
 
-**Status** — Desktop-only Tauri application and local Rust service with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Launch **Makria Studio** from the Linux app menu. Ctrl+Shift+K toggles the code workspace.
+**Status** — Desktop-only Tauri application and local Rust service with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Launch **AGE — Makria Labs** from the Linux app menu. Ctrl+Shift+K toggles the game desk.
 
 ## Documentation
 | Document | Purpose |
@@ -21,4 +21,4 @@ A human-AI collaborative game development environment: every team member directs
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Sprint plan |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Progress log |
 
-[Build and start the MonoCode desktop pilot](desktop/README.md)
+[Build and start AGE](desktop/README.md)

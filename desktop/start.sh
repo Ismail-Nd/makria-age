@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-bin=.local/monocode/target/debug/monocode
+bin=desktop/target/debug/makria-age
 [ -x "$bin" ] || { echo "Run desktop/build.sh first." >&2; exit 1; }
+mkdir -p .local
 port=${MAKRIA_DESKTOP_PORT:-8181}
 case "$port" in ''|*[!0-9]*) echo "Expected a numeric port" >&2; exit 1;; esac
 ready() {

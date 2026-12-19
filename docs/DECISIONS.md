@@ -106,3 +106,7 @@ Use the pinned React/Tauri edition of MonoCode as a desktop shell. Keep Axum, Po
 ## ADR-019 — Desktop only (2026-12-19)
 
 The owner confirmed the desktop is the sole product interface. Supersedes ADR-018's second-window design. Remove the Askama/htmx frontend. Render the team workspace inside the same desktop shell as coding sessions. Restrict the Rust bridge to the main window and a fixed loopback API. The development profile is local and does not establish secure team authentication.
+
+## ADR-020 — AGE desktop fork (2026-12-19)
+
+Supersedes the patch workflow in ADR-018 and ADR-019. Maintain the editor directly in desktop/. Integrate selected T3 Code and Codex components where they support the game workflow. Keep the local API, data volume and desktop storage identity. See [source ledger](../desktop/UPSTREAM.md).

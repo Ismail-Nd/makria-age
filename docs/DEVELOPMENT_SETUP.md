@@ -1,4 +1,4 @@
-# Running Makria Studio locally
+# Running AGE locally
 
 Use Rust 1.97 or newer, Cargo, a C linker, OpenSSL CLI (for generating local secrets) and rootless Podman. The desktop client uses Tauri, React and a Rust bridge to the local Axum API and PostgreSQL. See [desktop prerequisites](../desktop/README.md) before building. Run commands from the workspace root.
 
@@ -24,7 +24,7 @@ desktop/install-launcher.sh
 desktop/start.sh
 ```
 
-Enter a local alias in the desktop window. The server applies migrations at startup. On later starts, launch Makria Studio from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
+Open Game desk and enter a local alias. The server applies migrations at startup. On later starts, launch AGE from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
 
 Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Keep it on a private loopback server. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
 
