@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · {{ name }}{% endblock %}
+{% block identity %}{% include "identity.html" %}{% endblock %}
+{% block content %}
+<nav><a href="/">Games</a><span>/</span><strong>{{ name }}</strong>
+<a href="/projects/{{ pid }}" class="{% if page=="overview" %}active{% endif %}">Desk</a>
+<a href="/projects/{{ pid }}/tasks" class="{% if page=="tasks" %}active{% endif %}">Tasks</a>
+<a href="/projects/{{ pid }}/knowledge" class="{% if page=="knowledge" %}active{% endif %}">Knowledge <b>{{ pending }}</b></a>
+<a href="/projects/{{ pid }}/activity" class="{% if page=="activity" %}active{% endif %}">Activity</a>
+</nav>
+<div class="intro"><small>{{ name }} / Studio</small><h1>{{ heading }}</h1></div>
+{% if page=="overview" %}
+<div class="metrics">
+<a href="/projects/{{ pid }}/knowledge"><strong>{{ pending }}</strong> Awaiting review</a>
+<a href="/projects/{{ pid }}/tasks"><strong>{{ open }}</strong> Open tasks</a>
+<a href="#agents"><strong>{{ agents.len() }}</strong> Personal agents</a>
+</div>
+<div class="columns">
+<section><h2>Human review</h2>
+{% include "documents.html" %}
+<h2>Recent agent runs</h2>
+{% for r in runs %}<a class="panel run" href="/runs/{{ r.id }}"><span class="pill {{ r.status }}">{{ r.status }}</span><b>{{ r.title }}</b><p>@{{ r.handle }} ↗</p></a>
+{% else %}<p>Assign a task to your agent and choose Run to start a timeline.</p>{% endfor %}
+</section><aside><section class="panel" id="agents"><h2>Agent roster</h2>
+{% for (_,handle,owner) in agents %}<div class="person"><span class="avatar agent">AI</span><b>@{{ handle }}</b> <span>{{ owner }}</span></div>{% else %}<p>No agents configured yet.</p>{% endfor %}
+{% if can_agent %}<details><summary>Add personal agent</summary>
+<form class="stack" data-api="/api/v1/projects/{{ pid }}/agents">
+<label>Handle<input required name="handle" pattern="[A-Za-z0-9_\-]{1,64}" placeholder="level-designer"></label>
+<label>Instructions<textarea name="instructions" placeholder="Describe your agent’s role"></textarea></label><button>Create agent</button>
+</form></details>{% endif %}</section>
+{% if !roles.is_empty() %}<details class="panel"><summary>Invite a teammate</summary>
+<form class="stack" data-api="/api/v1/projects/{{ pid }}/invitations">
+<label>Project role<select required name="role_ids"><option value="">Choose a role</option>
+{% for (id,role) in roles %}<option value="{{ id }}">{{ role }}</option>{% endfor %}</select></label>
+<button>Create single-use token</button><output aria-live="polite"></output></form></details>{% endif %}
+{% include "live.html" %}
+</aside></div>
+{% else if page=="knowledge" %}
+<div class="columns"><section>
+<form class="inline"><input aria-label="Search knowledge" name="q" value="{{ query }}" placeholder="Search design documents"><button class="quiet">Search</button></form>
+{% include "documents.html" %}</section>
+<aside>{% if can_write %}<form class="panel stack" data-api="/api/v1/projects/{{ pid }}/artifacts">
+<h2>New artifact</h2><label>Type<select name="artifact_type">{% for kind in ["vision","gdd_section","tdd_section","character","mechanic","world","level","asset_spec","adr","note"] %}<option>{{ kind }}</option>{% endfor %}</select></label>
+<label>Key<input required name="key" placeholder="M-03"></label><label>Title<input required name="title"></label>
+<label>Markdown<textarea required name="content_md" rows="8"></textarea></label><button>Propose artifact</button>
+</form>{% endif %}</aside></div>
+{% else if page=="tasks" %}
+{% include "board.html" %}
+{% else if page=="activity" %}
+{% include "live.html" %}
+{% else %}
+{% for r in runs %}<section class="panel"><small>@{{ r.handle }} / {{ r.status }}</small><h2>{{ r.title }}</h2><p>{{ r.summary }}</p>
+{% if r.status=="awaiting_input" %}<p>{{ r.question }}</p>
+{% if r.owner %}<form class="inline" data-api="/api/v1/runs/{{ r.id }}/answer"><input name="answer" aria-label="Answer" required><button>Answer</button></form>{% endif %}{% endif %}
+</section>{% endfor %}
+{% for (seq,stamp,event) in steps %}<article class="panel"><small>#{{ seq }} · {{ stamp }} UTC</small><pre>{{ event }}</pre></article>
+{% else %}<p>Waiting for the runner to report its first event.</p>{% endfor %}
+{% endif %}
+{% endblock %}

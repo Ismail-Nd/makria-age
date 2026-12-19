@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block identity %}{% include "identity.html" %}{% endblock %}
+{% block content %}
+<div class="intro"><small>Studio directory</small><h1>Your games</h1></div>
+<div class="columns"><section>
+{% for (id,name,description,pending) in projects %}
+<a class="panel game" href="/projects/{{ id }}"><small>{{ pending }} pending reviews</small><h2>{{ name }} ↗</h2><p>{{ description }}</p></a>
+{% else %}<div class="panel"><h2>Start a shared game</h2><p>Create your project, then add a personal agent and assign its first task.</p></div>{% endfor %}
+</section><aside>
+<form class="panel stack" data-api="/api/v1/projects" data-redirect="/projects/{id}">
+<h2>New project</h2><label>Game title<input required name="name" placeholder="Working title"></label>
+<label>Creative brief<textarea name="description" placeholder="What will players experience?"></textarea></label><button>Create project</button></form>
+<form class="panel stack" data-invite><h2>Join a team</h2><label>Invitation token<input name="token" required autocomplete="off"></label><button class="quiet">Join project</button></form>
+</aside></div>
+{% endblock %}
