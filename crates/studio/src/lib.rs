@@ -84,6 +84,7 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
         config: Arc::new(config),
     };
     Ok(Router::new()
+        .route("/api/v1/ready", get(ready))
         .merge(auth::routes(app.config.dev_login))
         .merge(ui::routes())
         .nest(
@@ -97,6 +98,18 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
         .nest("/api/agent/v1", gateway::routes())
         .layer(axum::middleware::from_fn(headers))
         .with_state(app))
+}
+
+// No account or project data is exposed to unauthenticated desktop clients.
+async fn ready(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query("SELECT 1").execute(&app.db),
+    )
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"service":"makria-studio","protocol":1})))
 }
 
 async fn headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {

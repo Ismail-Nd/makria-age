@@ -98,3 +98,7 @@ Format: ID · Title · Status (Proposed | Accepted | Superseded) · Context → 
 **Context:** MVP requires GitHub integration and a playable prototype (Phase 5 items), while Phase 4 coordination is only partly MVP. The riskiest unknown is "can an agent make a useful, reviewable Godot change end-to-end?"
 **Decision:** Build a walking skeleton in Sprint 1 that touches every layer (task → agent run → PR → CI web build → playable in the Studio). Do Phase 5's core before Phase 4's advanced coordination. Phase 4's minimal pieces (events, inbox, typed messages) stay in MVP.
 **Consequences:** De-risks the hardest integration early. Phase numbering in the brief becomes a capability grouping, not a strict order.
+
+## ADR-018 — MonoCode desktop pilot (2026-12-19)
+
+Use the pinned React/Tauri edition of MonoCode as a desktop shell. Keep Axum, PostgreSQL, the runner and MCP server in Rust. This is a scoped exception to the Rust-only UI preference. Maintain a small patch and original integration sources in desktop/ rather than importing the entire upstream tree. The web UI remains available. The pilot connects to the local Studio without sharing credentials with MonoCode sessions.

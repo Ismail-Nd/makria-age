@@ -20,3 +20,5 @@ A human-AI collaborative game development environment: every team member directs
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture Decision Records |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Sprint plan |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Progress log |
+
+[Build and start the MonoCode desktop pilot](desktop/README.md)

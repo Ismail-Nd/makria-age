@@ -54,3 +54,7 @@
 Merged Studio and recovered MCP work, implemented the one-shot Rust runner and added an owner-specific terminal command on queued runs. The first smoke test recorded a submitted response despite a denied MCP call. Restricted the adapter to three knowledge tools with explicit per-tool configuration and made failed calls fail the run. Two subsequent live runs created pending QA-1 notes. The last test checked the dashboard, owner command and timeline as well. No approvals were issued. The initial failed experiment remains in the development history.
 
 29 Cargo tests passed against local PostgreSQL, including regression coverage for failed tools and commentary-only responses. Formatting and strict Clippy passed. Independent review, production worker authentication, repository isolation and Claude support remain open.
+
+## 2026-12-19 — MonoCode pilot
+
+Built the pinned upstream frontend and customized desktop shell on Linux. Tested the debug sidebar click against the local Studio. The native window loaded and the server logged a login page and assets with HTTP 200. The separate pilot app directory was created. All 30 Studio workspace tests passed with PostgreSQL. No installer or remote service was published.

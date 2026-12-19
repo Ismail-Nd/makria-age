@@ -561,3 +561,20 @@ async fn concurrent_dependencies_and_crud() {
     status(owner.req("GET", &path(from)), 404).await;
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn desktop_readiness() {
+    let Some(fixture) = Fixture::start().await else {
+        return;
+    };
+    let url = format!("{}/api/v1/ready", fixture.root);
+    let res = fixture.http.get(&url).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({"service":"makria-studio","protocol":1})
+    );
+    fixture.pool.close().await;
+    assert_eq!(fixture.http.get(&url).send().await.unwrap().status(), 503);
+    fixture.finish().await;
+}

@@ -52,3 +52,6 @@ Status: **Outline**. Phase 1 produces the OpenAPI document and shared JSON Schem
   "to_agent": "handle", "refs": [{ "type": "artifact", "id": "…", "version": 5 }],
   "body": "markdown, ≤ 4k chars", "in_reply_to": null }
 ```
+
+### Desktop readiness
+GET /api/v1/ready is unauthenticated. A healthy database returns HTTP 200 with `{"service":"makria-studio","protocol":1}`. Database failure or a one-second timeout returns HTTP 503. This is a compatibility check only, never an authentication mechanism.

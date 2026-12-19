@@ -1,0 +1,84 @@
+diff --git i/index.html w/index.html
+index 9771ec7..544102e 100644
+--- i/index.html
++++ w/index.html
+@@ -6,3 +6,3 @@
+     <link rel="icon" href="/monocode.png" />
+-    <title>MonoCode</title>
++    <title>Makria Studio</title>
+     <script>
+diff --git i/src-tauri/src/lib.rs w/src-tauri/src/lib.rs
+index fd3e097..d571298 100644
+--- i/src-tauri/src/lib.rs
++++ w/src-tauri/src/lib.rs
+@@ -1,2 +1,3 @@
+ use tauri::Manager;
++mod makria;
+
+@@ -264,2 +265,18 @@ pub fn run() {
+     }));
++    #[cfg(debug_assertions)]
++    let builder = builder.on_page_load(|view, payload| {
++        if view.label() == "main"
++            && payload.event() == tauri::webview::PageLoadEvent::Finished
++            && std::env::var_os("MAKRIA_SMOKE_TEST").is_some()
++        {
++            let _ = view.eval(r#"{
++                let attempts = 0;
++                const check = setInterval(() => {
++                  const button = document.querySelector('[data-makria-studio]');
++                  if (button || ++attempts >= 100) clearInterval(check);
++                  if (button) button.click();
++                }, 150);
++            }"#);
++        }
++    });
+     let app = builder
+@@ -313,2 +330,4 @@ pub fn run() {
+         .invoke_handler(tauri::generate_handler![
++            makria::makria_ready,
++            makria::makria_open,
+             mobile_access::mobile_status,
+diff --git i/src-tauri/src/window.rs w/src-tauri/src/window.rs
+index de1d4e7..3107cc0 100644
+--- i/src-tauri/src/window.rs
++++ w/src-tauri/src/window.rs
+@@ -213,3 +213,4 @@ pub fn destroy_window(window: WebviewWindow) -> Result<(), String> {
+ pub fn is_workspace_window(label: &str) -> bool {
+-    label != QUICK_COMPOSER_LABEL
++    label != crate::makria::LABEL
++        && label != QUICK_COMPOSER_LABEL
+         && label != QUICK_COMPOSER_GIT_LABEL
+diff --git i/src-tauri/tauri.conf.json w/src-tauri/tauri.conf.json
+index a6b2b9b..8ccce38 100644
+--- i/src-tauri/tauri.conf.json
++++ w/src-tauri/tauri.conf.json
+@@ -2,5 +2,5 @@
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "MonoCode",
++  "productName": "Makria Studio",
+   "version": "0.16.0",
+-  "identifier": "com.monocode.desktop",
++  "identifier": "com.makrialabs.studio.pilot",
+   "build": {
+@@ -16,3 +16,3 @@
+         "label": "main",
+-        "title": "MonoCode",
++        "title": "Makria Studio",
+         "width": 1280,
+@@ -42,3 +42,3 @@
+   "bundle": {
+-    "createUpdaterArtifacts": true,
++    "createUpdaterArtifacts": false,
+     "active": true,
+diff --git i/src/app/shell/Sidebar.tsx w/src/app/shell/Sidebar.tsx
+index 7aeda46..9335c67 100644
+--- i/src/app/shell/Sidebar.tsx
++++ w/src/app/shell/Sidebar.tsx
+@@ -1 +1,2 @@
++import { MakriaStudio } from "./MakriaStudio";
+ import { NO_BRANCH_LABEL } from "../../features/source-control/model/worktrees";
+@@ -3081,2 +3082,3 @@ function SidebarComponent({
+         {paneHost ? null : changesPane}
++        <MakriaStudio />
+         {showSidebarFooter ? (
