@@ -6,6 +6,17 @@ Start with **A1**. If two people are available, the second can take **B1** in a 
 
 AGE is the desktop application the team uses to build a game. The game has its own repository. The owner will select that repository in AGE. Leave it unselected until then.
 
+For teammates with access to the [private GitHub repository](https://github.com/Ismail-Nd/makria-age), use the latest main branch.
+
+```sh
+git clone https://github.com/Ismail-Nd/makria-age.git AGE
+cd AGE
+git status -sb
+git log -1 --oneline
+```
+
+Keep origin for GitHub clones. Skip the bundle instructions below. When authorized to share your completed package, push your own branch with `git push -u origin HEAD` and open a pull request against main for review.
+
 If you received the bundle, put it in a folder on your own computer. From that folder run the following commands with Git installed.
 
 ```sh
