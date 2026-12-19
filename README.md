@@ -16,6 +16,7 @@ A human-AI collaborative game development environment: every team member directs
 | [docs/API_SPECIFICATION.md](docs/API_SPECIFICATION.md) | API outline & contracts |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model & security requirements |
 | [docs/RISK_REGISTER.md](docs/RISK_REGISTER.md) | Risks & mitigations |
+| [docs/AGENT_PLAN.md](docs/AGENT_PLAN.md) | Agent roster, phases and work packages (max 2 agents at once) |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture Decision Records |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Sprint plan |
 | [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Progress log |
