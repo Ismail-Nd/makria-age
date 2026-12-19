@@ -99,6 +99,7 @@ it("groups game files and prioritizes captured frames", () => {
   expect(index.scenes[0].name).toBe("level.tscn");
 });
 it("reviews this checkout and returns to the selected preview", async () => {
+  await click("Assets");
   await click("Screenshots/level.jpg");
   expect(host.querySelector(".ag-caption")?.textContent).toBe(
     "Screenshots/level.jpg",
@@ -127,4 +128,15 @@ it("launches only the selected manifest after confirmation", async () => {
     cwd: "/game",
     manifest: "Ridge.uproject",
   });
+});
+
+it("keeps previews out of the initial session and after closing review", async () => {
+  expect(host.querySelector(".ag-viewport, .ag-strip")).toBeNull();
+  await click("Review changes");
+  await click("Close review");
+  expect(host.querySelector(".ag-viewport")).toBeNull();
+  await click("Assets");
+  expect(host.querySelector(".ag-strip")).not.toBeNull();
+  await click("Assets");
+  expect(host.querySelector(".ag-viewport")).toBeNull();
 });

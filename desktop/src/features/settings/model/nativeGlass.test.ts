@@ -145,7 +145,7 @@ describe("macOS native tint", () => {
       syncNativeGlass("dark");
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
         enabled: true,
-        background: { r: 17, g: 21, b: 28 },
+        background: { r: 23, g: 23, b: 23 },
         opacity: expect.closeTo(opacity, 6),
       });
       await vi.waitFor(() => expect(hasNativeTint()).toBe(true));
@@ -272,7 +272,7 @@ describe("native glass", () => {
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
         enabled: false,
-        background: { r: 39, g: 47, b: 63 },
+        background: { r: 51, g: 51, b: 51 },
       }),
     );
   });
@@ -285,7 +285,7 @@ describe("native glass", () => {
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
         enabled: false,
-        background: { r: 17, g: 21, b: 28 },
+        background: { r: 23, g: 23, b: 23 },
       }),
     );
   });
@@ -329,7 +329,7 @@ describe("native glass", () => {
     await vi.waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("set_window_glass_enabled", {
         enabled: false,
-        background: { r: 17, g: 21, b: 28 },
+        background: { r: 23, g: 23, b: 23 },
       }),
     );
   });

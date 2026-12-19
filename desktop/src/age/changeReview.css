@@ -7,9 +7,9 @@
   min-width: 0;
   min-height: 0;
   container-type: inline-size;
-  background: #101318;
-  color: #ecedf1;
-  color-scheme: dark;
+  background: var(--color-background-base);
+  color: var(--color-content);
+  color-scheme: inherit;
   font: 12px/1.5 var(--font-sans, system-ui);
 }
 .age-review-bar,
@@ -18,8 +18,8 @@
   align-items: center;
   gap: 5px;
   padding: 7px 12px;
-  background: #171b22;
-  border-bottom: 1px solid #2b3038;
+  background: var(--age-surface);
+  border-bottom: 1px solid var(--color-stroke);
 }
 .age-review-bar h2 {
   flex: 1;
@@ -28,7 +28,7 @@
   margin: 0 0 0 4px;
 }
 .age-review-bar > svg {
-  color: #ffad74;
+  color: var(--user-accent-color, var(--color-accent));
 }
 .age-review-branch {
   display: inline-flex;
@@ -38,7 +38,7 @@
   margin-right: 6px;
   overflow: hidden;
   white-space: nowrap;
-  color: #aab3c2;
+  color: var(--age-secondary-label);
 }
 .age-review :is(.age-review-bar, .age-review-files) svg {
   flex: none;
@@ -51,25 +51,25 @@
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
-  color: #b9c1cf;
+  border-radius: var(--control-radius);
+  color: var(--age-secondary-label);
   cursor: pointer;
 }
 .age-review :is(.age-review-bar, .age-review-files) button:hover:enabled {
-  color: #ffad74;
-  background: #30343b;
+  color: var(--user-accent-color, var(--color-accent));
+  background: var(--color-selection);
 }
 .age-review :is(.age-review-bar, .age-review-files) button:disabled {
   opacity: 0.35;
   cursor: default;
 }
 .age-review :is(button, select):focus-visible {
-  outline: 2px solid #ffad74;
+  outline: 2px solid var(--user-accent-color, var(--color-accent));
   outline-offset: 1px;
 }
 .age-review-files {
-  background: #12161c;
-  color: #aab3c2;
+  background: var(--color-background-base);
+  color: var(--age-secondary-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -79,10 +79,10 @@
   height: 30px;
   margin-right: 6px;
   padding: 0 8px;
-  border: 1px solid #343b47;
-  border-radius: 6px;
-  background: #1a1f28;
-  color: #eceff4;
+  border: 1px solid var(--color-selection-strong);
+  border-radius: var(--control-radius);
+  background: var(--age-surface);
+  color: var(--color-content);
   text-overflow: ellipsis;
   cursor: pointer;
 }
@@ -96,7 +96,7 @@
   padding: 16px;
   overflow-wrap: anywhere;
   text-align: center;
-  color: #aab3c2;
+  color: var(--age-secondary-label);
 }
 .age-review-notice span {
   overflow: auto;
@@ -105,10 +105,10 @@
 .age-review-notice svg {
   width: 22px;
   height: 22px;
-  color: #84cfad;
+  color: var(--age-success);
 }
 .age-review-notice[role="alert"] svg {
-  color: #ffad74;
+  color: var(--user-accent-color, var(--color-accent));
 }
 @container (max-width: 430px) {
   .age-review-branch {

@@ -132,11 +132,11 @@ const DEFAULT_SIDEBAR_TAB_ORDER: SidebarTabId[] = [
 
 export const THEME_HUE_MIN = 0;
 export const THEME_HUE_MAX = 360;
-export const THEME_HUE_DEFAULT = 219;
+export const THEME_HUE_DEFAULT = 240;
 
 export const THEME_SATURATION_MIN = 0;
 export const THEME_SATURATION_MAX = 100;
-export const THEME_SATURATION_DEFAULT = 24;
+export const THEME_SATURATION_DEFAULT = 0;
 
 export const THEME_DARK_LIGHTNESS_MIN = 0;
 export const THEME_DARK_LIGHTNESS_MAX = 30;

@@ -33,6 +33,7 @@ import {
   Search,
   File,
   Maximize2,
+  ImagePlus,
 } from "../shared/ui/icons";
 import { ChangeReview } from "./ChangeReview";
 import { inventory, preferredEditor } from "./stageModel";
@@ -94,6 +95,7 @@ export function GameStage({
   const [manifest, choose] = useState("");
   const [query, search] = useState("");
   const [page, setPage] = useState(0);
+  const [assets, setAssets] = useState(false);
   const [review, setReview] = useState(false);
   const [rail, setRail] = useState(() => window.innerWidth > 900);
   const [focus, setFocus] = useState(false);
@@ -156,13 +158,14 @@ export function GameStage({
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setFocus(false);
-        setReview(false);
+        if (focus) setFocus(false);
+        else if (review) setReview(false);
+        else setAssets(false);
       }
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, []);
+  }, [focus, review]);
   async function play() {
     if (!project || launching) return;
     setLaunching(true);
@@ -275,10 +278,11 @@ export function GameStage({
               <button
                 key={f.relative}
                 className="ag-item"
-                aria-pressed={selection === f.relative}
+                aria-pressed={assets && !review && selection === f.relative}
                 title={f.relative}
                 onClick={() => {
                   select(f.relative);
+                  setAssets(true);
                   setReview(false);
                   closeRail();
                 }}
@@ -309,7 +313,11 @@ export function GameStage({
           </button>
         </aside>
       )}
-      <section className="ag ag-center" data-wide={focus}>
+      <section
+        className="ag ag-center"
+        data-panel={review || assets}
+        data-wide={focus && assets && !review}
+      >
         <div className="ag-line ag-bar">
           <button
             aria-label="Toggle sessions"
@@ -360,6 +368,19 @@ export function GameStage({
             <RefreshCw />
           </button>
           <button
+            aria-label="Assets"
+            title="Browse assets"
+            aria-pressed={assets && !review}
+            onClick={() => {
+              setFocus(false);
+              setAssets(review || !assets);
+              setReview(false);
+            }}
+          >
+            <ImagePlus />
+            Assets
+          </button>
+          <button
             className="ag-play"
             disabled={!project || launching}
             title={
@@ -389,7 +410,7 @@ export function GameStage({
         )}
         {review ? (
           <ChangeReview cwd={cwd} onClose={() => setReview(false)} />
-        ) : (
+        ) : assets ? (
           <>
             <div className="ag-viewport">
               {image ? (
@@ -404,28 +425,21 @@ export function GameStage({
                   <p>View this scene in its engine.</p>
                 </div>
               ) : (
-                <img
-                  src="/ridge.png"
-                  alt="AGE welcome artwork"
-                  className="ag-cover"
-                />
+                <div className="ag-info">
+                  <ImagePlus />
+                  <strong>
+                    {images.length ? "Select an image" : "No project images"}
+                  </strong>
+                  <button onClick={openFolder}>
+                    <FolderOpen />
+                    Open game folder
+                  </button>
+                </div>
               )}
               <div className="ag-overlay">
                 <span>
-                  {image
-                    ? "Image preview"
-                    : picked
-                      ? "Scene file"
-                      : "Welcome artwork"}
+                  {image ? "Image preview" : picked ? "Scene file" : "Assets"}
                 </span>
-                {picked && (
-                  <button
-                    aria-label="Clear selection"
-                    onClick={() => select("")}
-                  >
-                    <X />
-                  </button>
-                )}
                 <button
                   title="Expand preview"
                   aria-label="Expand preview"
@@ -434,27 +448,17 @@ export function GameStage({
                 >
                   <Maximize2 />
                 </button>
+                <button
+                  aria-label="Close assets"
+                  onClick={() => {
+                    setFocus(false);
+                    setAssets(false);
+                  }}
+                >
+                  <X />
+                </button>
               </div>
-              {!picked ? (
-                <div className="ag-welcome">
-                  <small>AGE &nbsp; / &nbsp; MAKRIA LABS</small>
-                  <h2>
-                    {project
-                      ? project.name === "project.godot"
-                        ? basename(cwd)
-                        : project.name.replace(/\.uproject$/i, "")
-                      : "Your game workspace"}
-                  </h2>
-                  {!project && (
-                    <button onClick={openFolder}>
-                      <FolderOpen />
-                      Open game folder
-                    </button>
-                  )}
-                </div>
-              ) : (
-                image && <span className="ag-caption">{image.relative}</span>
-              )}
+              {image && <span className="ag-caption">{image.relative}</span>}
             </div>
             <div className="ag-assets">
               <div className="ag-line">
@@ -512,7 +516,7 @@ export function GameStage({
               </div>
             </div>
           </>
-        )}
+        ) : null}
       </section>
       <div className="ag ag-agent">
         <Sparkles />
@@ -531,10 +535,17 @@ export function GameStage({
           className="ag-primary"
           disabled={!local}
           aria-pressed={review}
-          onClick={() => setReview(!review)}
+          onClick={() => {
+            setFocus(false);
+            setReview(!review);
+          }}
         >
           <GitCompare />
-          {review ? "Return to preview" : "Review changes"}
+          {review
+            ? assets
+              ? "Return to preview"
+              : "Close review"
+            : "Review changes"}
         </button>
         <div className="ag-ide">
           <button

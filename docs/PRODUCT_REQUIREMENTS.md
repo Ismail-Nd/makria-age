@@ -1,6 +1,6 @@
 # Product Requirements Document — Makria Game Studio
 
-New local sessions open in a shared game and agent workspace. Users can preview a project image, review checkout changes without editing, and hand the checkout to an installed IDE. A launch requires a supported manifest and explicit confirmation. A member with task creation rights can review an agent plan, choose whether to share it and save an edited task in the selected game. Switching views preserves coding sessions. Existing local aliases remain development-only.
+New local sessions open with the agent conversation filling the workspace. Assets, scene details and change review open on demand. Users can preview a project image, review checkout changes without editing, and hand the checkout to an installed IDE. A launch requires a supported manifest and explicit confirmation. A member with task creation rights can review an agent plan, choose whether to share it and save an edited task in the selected game. Switching views preserves coding sessions. Existing local aliases remain development-only.
 
 | | |
 |---|---|

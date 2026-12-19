@@ -55,8 +55,8 @@
     </script>
     <style>
       :root {
-        --theme-hue: 219;
-        --theme-saturation: 24%;
+        --theme-hue: 240;
+        --theme-saturation: 0%;
         --theme-dark-lightness: 9%;
         --sidebar-opacity: 0.85;
         --background-lightness: var(--theme-dark-lightness);
@@ -67,6 +67,7 @@
 
       html.theme-light {
         --background-lightness: 97%;
+        --content-lightness: 18%;
       }
 
       html,
@@ -85,8 +86,7 @@
         gap: 18px;
         font: 650 32px/1.1 system-ui, sans-serif;
         letter-spacing: -.05em;
-        background: linear-gradient(90deg,#0a101cef,#0a101c85),url(/horizon.svg) center/cover;
-        color: #fff6ea;
+        color: hsl(var(--theme-hue) var(--theme-saturation) var(--content-lightness, 92%));
         display: flex;
         align-items: center;
         justify-content: center;

@@ -91,8 +91,8 @@ export function EmptySession({
           <div aria-hidden className="flex-[1_1_0px]" />
           <div className="ag-greeting">
             <img src="/age.svg" alt="" width="34" />
-            <h3>What are we building?</h3>
-            <p>Describe a change to your game. Review the result here before sharing it.</p>
+            <h3>What would you like to work on?</h3>
+            <p>Describe a game task or attach a reference for your agent.</p>
           </div>
           <div
             className="makria-cover pointer-events-auto mb-4 shrink-0"

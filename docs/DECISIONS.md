@@ -114,3 +114,7 @@ Supersedes the patch workflow in ADR-018 and ADR-019. Maintain the editor direct
 ## ADR-021 — Combined agent and game workspace
 
 Use the existing session model for the game layout. Keep code editing optional and offer an external IDE handoff. Preview real checkout images and label the welcome illustration. Start engines separately after explicit confirmation. Live engine transport requires separate validation.
+
+## ADR-022 — Agent-first desktop and shared design tokens
+
+Supersedes the welcome illustration in ADR-021. Open the preview panel only when the user requests assets or selects a scene. Keep review and external IDE access in the toolbar. Follow MonoCode appearance settings and T3 Code control tokens as documented in the [desktop conventions](../desktop/README.md#design-conventions).

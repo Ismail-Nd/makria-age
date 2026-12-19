@@ -1,0 +1,53 @@
+/* MonoCode owns the dynamic surface, foreground, selection and accent tokens.
+ * T3 Code ceac7e8b apps/web/src/index.css supplies control geometry, label sizes,
+ * primary buttons and status colors. See t3/LICENSE and desktop/UPSTREAM.md. */
+:root {
+  --age-surface: color-mix(
+    in srgb,
+    var(--color-background-base) 97%,
+    var(--color-content)
+  );
+  --age-backdrop: color-mix(in srgb, var(--color-black) 50%, transparent);
+  --control-radius: 0.5rem;
+  --sidebar-content-inset: 0.5rem;
+  --sidebar-control-gap: 0.5rem;
+  --sidebar-row-content-inset: 0.625rem;
+  --command-content-inset: 1rem;
+  --floating-content-inset: 0.75rem;
+  --age-secondary-label: var(--color-neutral-400);
+  --age-primary: oklch(0.571 0.21 264);
+  --age-primary-foreground: var(--color-white);
+  --age-warning: var(--color-amber-400);
+  --age-error: var(--color-red-400);
+  --age-success: var(--color-emerald-400);
+  --age-warning-surface: color-mix(
+    in srgb,
+    var(--color-amber-500) 16%,
+    transparent
+  );
+  --age-error-surface: color-mix(
+    in srgb,
+    var(--color-red-500) 16%,
+    transparent
+  );
+  --age-label: 0.6875rem;
+  --age-caption: 0.625rem;
+}
+html.theme-light {
+  --age-surface: var(--color-white);
+  --age-primary: oklch(0.488 0.217 264);
+  --age-secondary-label: var(--color-zinc-500);
+  --age-warning: var(--color-amber-700);
+  --age-error: var(--color-red-700);
+  --age-success: var(--color-emerald-700);
+  --age-warning-surface: color-mix(
+    in srgb,
+    var(--color-amber-500) 8%,
+    transparent
+  );
+  --age-error-surface: color-mix(in srgb, var(--color-red-500) 8%, transparent);
+}
+html.has-user-accent {
+  --age-primary: var(--user-accent-color);
+  --age-primary-foreground: var(--user-accent-foreground);
+}

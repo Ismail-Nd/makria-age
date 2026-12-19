@@ -74,3 +74,7 @@ Imported the desktop source, removed build-time patches, moved the game desk int
 ## 2026-12-19 — B + C workspace
 
 Integrated the agent pane and local game preview in AGE. Added Git review, preferred IDE selection, project discovery and an engine launcher. Verified desktop compilation, Linux launch, local profile access, path validation, argument construction and UI tests. Live engine testing remains pending.
+
+## 2026-12-19 — Agent-first desktop
+
+Restored MonoCode’s neutral defaults and applied shared theme tokens to the game workspace, review and team screens. Removed the startup artwork from the layout. Added tests for on-demand previews and component palette literals. The frontend and Tauri debug build succeeded, 118 focused tests passed and a fresh Linux profile opened with the full agent session visible. The native check covered the default dark theme. Live engine streaming remains pending.
