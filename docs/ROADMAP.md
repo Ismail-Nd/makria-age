@@ -38,3 +38,5 @@ Built by two parallel agents (Codex `gpt-6.3-astra` + Claude) on separate worktr
 *AC: parsers tested against recorded fixtures; no live model calls in tests.*
 
 **Integration (orchestrator):** merge both tracks, wire runner ↔ studio, run one real end-to-end agent run.
+
+[Unreal feasibility test and workstation plan](ENGINE_PILOT.md) — pending Windows validation before a change of engine.

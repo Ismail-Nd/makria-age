@@ -58,3 +58,7 @@ Merged Studio and recovered MCP work, implemented the one-shot Rust runner and a
 ## 2026-12-19 — MonoCode pilot
 
 Built the pinned upstream frontend and customized desktop shell on Linux. Tested the debug sidebar click against the local Studio. The native window loaded and the server logged a login page and assets with HTTP 200. The separate pilot app directory was created. All 30 Studio workspace tests passed with PostgreSQL. No installer or remote service was published.
+
+## 2026-12-19 — Unreal discovery experiment
+
+Added an opt-in Rust loopback discovery example. Two protocol tests and the synthetic HTTP exchange passed. Live Unreal and Blender remain untested. See ENGINE_PILOT.md for the workstation plan.
