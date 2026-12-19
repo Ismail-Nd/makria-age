@@ -113,6 +113,35 @@ const EDITORS: &[EditorDefinition] = &[
         ],
     },
     EditorDefinition {
+        id: "rider",
+        name: "JetBrains Rider",
+        commands: &["rider", "rider64", "rider.sh"],
+        #[cfg(target_os = "macos")]
+        mac_apps: &["Rider.app"],
+        #[cfg(windows)]
+        windows_paths: &[],
+    },
+    #[cfg(windows)]
+    EditorDefinition {
+        id: "visual-studio",
+        name: "Visual Studio",
+        commands: &["devenv"],
+        windows_paths: &[
+            (
+                "ProgramFiles",
+                "Microsoft Visual Studio/2022/Community/Common7/IDE/devenv.exe",
+            ),
+            (
+                "ProgramFiles",
+                "Microsoft Visual Studio/2022/Professional/Common7/IDE/devenv.exe",
+            ),
+            (
+                "ProgramFiles",
+                "Microsoft Visual Studio/2022/Enterprise/Common7/IDE/devenv.exe",
+            ),
+        ],
+    },
+    EditorDefinition {
         id: "sublime-text",
         name: "Sublime Text",
         commands: &["subl", "sublime_text"],

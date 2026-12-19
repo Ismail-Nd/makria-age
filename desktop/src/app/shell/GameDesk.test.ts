@@ -78,7 +78,7 @@ it("shares an edited plan only after confirmation and enforces independent revie
     expect(host.textContent).toContain("Independent review required");
     expect(host.querySelector("script")).toBeNull();
     expect(host.querySelector("iframe")).toBeNull();
-    await click("Editor");
+    await click("Game workspace");
     await click("Plan to task");
     const title = host.querySelector<HTMLInputElement>('[name="title"]')!;
     expect(title.value).toBe("**Forest** & sky");

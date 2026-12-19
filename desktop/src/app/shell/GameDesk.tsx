@@ -117,12 +117,26 @@ export function GameDesk({
   openDesk,
   setOpenDesk,
   blocks,
+  gameActive,
+  onGame,
+  onTools,
+  onMembers,
 }: {
+  gameActive?: boolean;
+  onGame?: () => void;
+  onTools?: () => void;
+  onMembers?: (value: Person[]) => void;
   openDesk: boolean;
   setOpenDesk: (value: boolean) => void;
   blocks?: readonly Block[];
 }) {
   const win = getCurrentWindow();
+  useEffect(() => {
+    if (!openDesk && !gameActive) return;
+    const title = openDesk ? "Game desk — AGE" : "Game workspace — AGE";
+    document.title = title;
+    void getCurrentWindow().setTitle(title);
+  }, [gameActive, openDesk]);
   const [draft, setDraft] = useState<Brief>();
   const candidate = useMemo(() => blocks && latestBrief(blocks), [blocks]);
   const tagged =
@@ -154,6 +168,9 @@ export function GameDesk({
     [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(),
     [desk, setDesk] = useState<Desk>();
+  useEffect(() => {
+    onMembers?.(desk?.members ?? []);
+  }, [desk?.members, onMembers]);
   const [page, setPage] = useState<Page>("Overview"),
     [modal, setModal] = useState("");
   const [error, setError] = useState(""),
@@ -512,14 +529,14 @@ export function GameDesk({
         <strong>AGE</strong>
         <button
           className="age-tab"
-          aria-label="Editor"
-          aria-pressed={!openDesk}
-          onClick={develop}
+          aria-label="Game workspace"
+          aria-pressed={!openDesk && gameActive}
+          onClick={onGame ?? develop}
           disabled={!!modal}
           title="Ctrl + Shift + K"
         >
-          <Code />
-          Editor
+          <Folder />
+          Game
         </button>
         <button
           className="age-tab"
@@ -572,6 +589,16 @@ export function GameDesk({
             Plan to task
           </button>
         )}
+        <button
+          className="age-tab"
+          aria-label="Developer tools"
+          title="Developer tools"
+          disabled={!!modal}
+          aria-pressed={!openDesk && !gameActive}
+          onClick={onTools}
+        >
+          <Code />
+        </button>
         <button aria-label="Minimize" onClick={() => void win.minimize()}>
           <Minus />
         </button>
@@ -615,7 +642,7 @@ export function GameDesk({
                   </button>
                   <button type="button" onClick={develop}>
                     <Code />
-                    Return to editor
+                    Return to workspace
                   </button>
                   <small>Local development profile</small>
                 </form>
@@ -660,7 +687,7 @@ export function GameDesk({
                     title="Ctrl Shift K"
                     onClick={develop}
                   >
-                    <Code /> Editor
+                    <Folder /> Workspace
                   </button>
                   <div className="mk-profile">
                     <b>{user}</b>

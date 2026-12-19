@@ -1,5 +1,6 @@
 use tauri::Manager;
 mod makria;
+mod game_launch;
 
 mod account_identity;
 mod artifacts;
@@ -314,6 +315,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             makria::makria_request,
             makria::extract_age_plan,
+            game_launch::play_game,
             mobile_access::mobile_status,
             mobile_access::mobile_configure,
             mobile_access::mobile_invite,

@@ -1,3 +1,4 @@
+import { GameStage } from "../age/GameStage";
 import { GameDesk } from "./shell/GameDesk";
 import { recoverMobileUsage } from "../features/mobile/model/mobileUsageLimit";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
@@ -2023,6 +2024,8 @@ function Workspace({
   }, []);
 
   // A stale id falls back within the project, never to another project's tab.
+  const [showTools, setShowTools] = useState(false);
+  const [teamMembers,setTeamMembers] = useState<{id:string; name:string}[]>([]);
   const [deskOpen, setDeskOpen] = useState(false);
   const hasDesk = getCurrentWindow().label === "main";
   const activeTab =
@@ -14159,6 +14162,24 @@ function Workspace({
       />
     );
 
+  // Keep the actual session pane mounted. Only its surrounding tools change.
+  const stage = hasDesk && !showTools && !chromeSurfaceOpen && !monoCovers &&
+    !activeFile && !activeTab?.diffOpen && !dockVisible &&
+    !activeTab?.terminalPanes?.length && activeTab?.layout.type !== "split" &&
+    !isRemoteProjectPath(sidebarCwd);
+  const stageSessions = useMemo(() => sidebarHistory.filter(row =>
+    sameProjectPath(row.cwd, sidebarCwd)), [sidebarHistory, sidebarCwd]);
+  function returnToGame() {
+    setShowTools(false);
+    setDeskOpen(false);
+    if (!stage) {
+      if (settingsOpen) onCloseSettings();
+      if (dockVisible) onToggleProjectTerminal();
+      if (activeFile || activeTab?.diffOpen || activeTab?.terminalPanes?.length ||
+          activeTab?.layout.type === "split" || monoCovers || chromeSurfaceOpen && !settingsOpen)
+        onNewFromTitleBar();
+    }
+  }
   return (
     <SessionStateContext.Provider value={sessionState}>
     <OrchestrationActions.Provider value={orchestrationActions}>
@@ -14173,11 +14194,18 @@ function Workspace({
           }`}
         >
           {hasDesk && <GameDesk openDesk={deskOpen} setOpenDesk={setDeskOpen}
+            onMembers={setTeamMembers} gameActive={stage} onGame={returnToGame}
+            onTools={()=>{setDeskOpen(false);setShowTools(true)}}
             blocks={chromeSurfaceOpen || monoCovers ? undefined : active?.blocks} />}
-          <div className="age-editor" hidden={deskOpen} inert={deskOpen}>
-          {titleBarSpansWindow ? workspaceTitleBar : null}
-          <div className="flex min-h-0 min-w-0 flex-1">
-            {insetLayout ? (
+          <div className="age-editor" data-game={stage} hidden={deskOpen} inert={deskOpen}>
+          {stage && <GameStage key={gitCwd} cwd={gitCwd} branch={gitCwdBranches?.current || active?.branch}
+             recent={recents} history={stageSessions} active={active} busy={busySessionIds} approvals={approvalSessionIds}
+             members={teamMembers} openFolder={pickProject} selectFolder={onSelectProject}
+             newSession={onNewFromTitleBar} selectSession={onSelectHistorySession}
+             settings={onOpenSettings} team={()=>setDeskOpen(true)} />}
+          {!stage && titleBarSpansWindow ? workspaceTitleBar : null}
+          <div className="ag-thread flex min-h-0 min-w-0 flex-1">
+            {insetLayout && !stage ? (
               <div
                 ref={setInsetRailHost}
                 className="inset-rail-host flex h-full shrink-0"
@@ -14201,7 +14229,7 @@ function Workspace({
                     : "contents"
                 }
               >
-                {insetLayout ? null : sessionSidebar}
+                {insetLayout || stage ? null : sessionSidebar}
 
                 <div
                   className={`flex min-h-0 min-w-0 flex-1 flex-col${
@@ -14234,7 +14262,7 @@ function Workspace({
                       undefined
                     }
                   >
-                    {!IS_MAC ? (
+                    {!IS_MAC && !stage ? (
                       <MenuBar
                         onNew={onNew}
                         onNewTerminal={onNewTerminal}
@@ -14277,7 +14305,7 @@ function Workspace({
                     ) : null}
                     <div className="flex min-h-0 min-w-0 flex-1">
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        {titleBarInBody ? workspaceTitleBar : null}
+                        {!stage && titleBarInBody ? workspaceTitleBar : null}
 
                         <main className="relative flex min-h-0 min-w-0 flex-1">
                           <div
@@ -14665,9 +14693,9 @@ function Workspace({
                       }
                     />
                   ) : null}
-                  {insetLayout ? null : usageFooter}
+                  {insetLayout || stage ? null : usageFooter}
                 </div>
-                {insetLayout ? (
+                {insetLayout && !stage ? (
                   // Part of the card: the project tools beside the
                   // workspace, behind a hairline.
                   <div
@@ -14702,7 +14730,7 @@ function Workspace({
                   </div>
                 ) : null}
               </div>
-              {insetLayout
+              {insetLayout && !stage
                 ? (usageFooter ??
                   // Settings has no footer, so the card runs down to the same
                   // gutter as its right edge.

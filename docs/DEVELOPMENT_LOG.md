@@ -70,3 +70,7 @@ Replaced the separate HTML frontend and second desktop window with one Tauri int
 ## 2026-12-19 — AGE
 
 Imported the desktop source, removed build-time patches, moved the game desk into the editor and connected Codex plan parsing to T3 title extraction and the editable task form. Added game file shortcuts. Verified the Linux build, launch, parser and bridge with a local profile. Windows and live engine integration remain unverified.
+
+## 2026-12-19 — B + C workspace
+
+Integrated the agent pane and local game preview in AGE. Added Git review, preferred IDE selection, project discovery and an engine launcher. Verified desktop compilation, Linux launch, local profile access, path validation, argument construction and UI tests. Live engine testing remains pending.

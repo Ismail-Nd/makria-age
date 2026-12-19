@@ -110,3 +110,7 @@ The owner confirmed the desktop is the sole product interface. Supersedes ADR-01
 ## ADR-020 — AGE desktop fork (2026-12-19)
 
 Supersedes the patch workflow in ADR-018 and ADR-019. Maintain the editor directly in desktop/. Integrate selected T3 Code and Codex components where they support the game workflow. Keep the local API, data volume and desktop storage identity. See [source ledger](../desktop/UPSTREAM.md).
+
+## ADR-021 — Combined agent and game workspace
+
+Use the existing session model for the game layout. Keep code editing optional and offer an external IDE handoff. Preview real checkout images and label the welcome illustration. Start engines separately after explicit confirmation. Live engine transport requires separate validation.

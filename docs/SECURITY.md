@@ -33,3 +33,7 @@ Model-provider API keys · GitHub App private key & installation tokens · game 
 - [ ] Sandbox container verified to have no network access (test: outbound connect fails).
 - [ ] Provider keys are only ever decrypted inside the worker process, and never logged.
 - [ ] GitHub ruleset blocks merging an agent PR without human approval (manual check, documented).
+
+## Local engine launch
+
+Play runs project code with the desktop user’s permissions. The main window requests confirmation before invoking play_game. Rust validates the relative manifest against the canonical checkout, rejects external targets, and launches the installed engine directly without a shell. Only run trusted projects. This command is not offered as a runner tool.

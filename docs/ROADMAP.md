@@ -48,3 +48,7 @@ The single-window desktop client replaces all Studio web UI work. The next deskt
 ## AGE desktop milestone
 
 The source fork and plan-to-task workflow are in place. Next, bind each game project to a checkout and verify a task-to-editor handoff with separate team accounts. Require explicit confirmation when sharing local content.
+
+## Game workspace milestone
+
+Local image previews, task sessions, read-only Git review and IDE handoff are available. Next verify launch against an installed engine, bind a shared project to a checkout, and connect engine captures to the selected session.

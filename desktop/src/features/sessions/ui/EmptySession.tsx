@@ -89,6 +89,11 @@ export function EmptySession({
         // pane edges, which let the pane scroll a few pixels both ways.
         <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-clip px-1.5 pt-6 pb-1.5">
           <div aria-hidden className="flex-[1_1_0px]" />
+          <div className="ag-greeting">
+            <img src="/age.svg" alt="" width="34" />
+            <h3>What are we building?</h3>
+            <p>Describe a change to your game. Review the result here before sharing it.</p>
+          </div>
           <div
             className="makria-cover pointer-events-auto mb-4 shrink-0"
             data-custom={!!hasChatBackground}

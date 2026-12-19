@@ -59,3 +59,7 @@ GET /api/v1/ready is unauthenticated. A healthy database returns HTTP 200 with `
 ### Desktop snapshot
 
 Authenticated GET /api/v1/projects/{id}/desk returns the caller's project membership and permissions, task dependencies, agents, members, roles, document versions, up to 50 recent runs and 60 recent events. It omits worker credentials and run token hashes. The server no longer serves browser pages. All changes still go through the existing permission-checked mutation routes.
+
+## AGE native game launch
+
+The main Tauri window calls `play_game` with `cwd` and `manifest` after confirmation. The second argument is relative to the checkout. Success means the process spawned. An unavailable engine or an invalid project returns an error. This is a local desktop operation.
