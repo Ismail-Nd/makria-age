@@ -122,3 +122,7 @@ Supersedes the welcome illustration in ADR-021. Open the preview panel only when
 ## ADR-023 — One desktop workspace
 
 Replace the Game and Game desk tabs with a single project sidebar. Reuse the center panel for shared project pages, local previews and Git review. Keep the conversation mounted beside the panel and restore the previous preview when a team page closes. Shared document reviews and local Git changes remain distinct actions. Selecting a checkout does not implicitly share its contents with a team.
+
+## ADR-024 — Project repository links
+
+Keep the local Git root in desktop storage scoped to the project and member. Store only an optional GitHub owner/name on the shared project. Require an admin and explicit confirmation to share or clear it from AGE. Use a compare-and-set update with an activity event. A local Git project needs no GitHub account.

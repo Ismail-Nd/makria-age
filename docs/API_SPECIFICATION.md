@@ -63,3 +63,7 @@ Authenticated GET /api/v1/projects/{id}/desk returns the caller's project member
 ## AGE native game launch
 
 The main Tauri window calls `play_game` with `cwd` and `manifest` after confirmation. The second argument is relative to the checkout. Success means the process spawned. An unavailable engine or an invalid project returns an error. This is a local desktop operation.
+
+## Implemented repository binding
+
+The authenticated desk snapshot carries game_repo. PATCH /api/v1/projects/{p}/repository accepts expected and game_repo, each a nullable GitHub owner/name. Admin permission and CSRF are required. Returns game_repo on success. A changed identifier emits project.repository_changed. See [setup](DEVELOPMENT_SETUP.md).

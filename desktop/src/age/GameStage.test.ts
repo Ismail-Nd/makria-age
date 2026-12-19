@@ -148,6 +148,8 @@ it("shares a single rail and panel across team pages, previews and Git review", 
     root.render(
       createElement(GameDesk, {
         enabled: true,
+        cwd: "/game",
+        selectFolder: vi.fn(),
         gameActive: true,
         onGame: vi.fn(),
         onTools: vi.fn(),

@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
 import { GameDesk } from "./GameDesk";
 import { invoke } from "@tauri-apps/api/core";
+vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: async () => true }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ setTitle: vi.fn() }),
@@ -23,6 +24,8 @@ function TestWorkspace() {
   return createElement(GameDesk, {
     children: createElement(Panels),
     enabled: true,
+    cwd: "/game",
+    selectFolder: vi.fn(),
     gameActive: true,
     onGame: vi.fn(),
     onTools: vi.fn(),
@@ -38,9 +41,16 @@ function TestWorkspace() {
 it("shares an edited plan only after confirmation and enforces independent review", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const requests = vi.mocked(invoke);
-  requests.mockImplementation(async (_, args) => {
+  let repo: string | null = null;
+  requests.mockImplementation(async (command, args) => {
+    if (command === "inspect_game_repository")
+      return { root: "/game", github: "studio/ridge" };
     const { path } = args as { path: string };
     if (path === "login" || path === "logout") return true;
+    if (path === "projects/game/repository") {
+      repo = "studio/ridge";
+      return { game_repo: repo };
+    }
     if (path === "projects/game/tasks") return {};
     if (path === "projects")
       return [
@@ -49,6 +59,7 @@ it("shares an edited plan only after confirmation and enforces independent revie
     if (path === "projects/game/desk")
       return {
         member: "me",
+        game_repo: repo,
         permissions: ["project.admin"],
         members: [],
         roles: [],
@@ -92,6 +103,22 @@ it("shares an edited plan only after confirmation and enforces independent revie
     input.value = "designer";
     await act(async () => host.querySelector("form")!.requestSubmit());
     expect(host.querySelector("h1")?.textContent).toBe("Dawn Ridge");
+    const repoAction = async (text: string) => {
+      const action = [...host.querySelectorAll(".mk-repository button")].find(
+        (button) => button.textContent === text,
+      ) as HTMLButtonElement;
+      await act(async () => action.click());
+    };
+    await repoAction("Link current folder");
+    expect(host.textContent).toContain("Active checkout");
+    expect(repo).toBeNull();
+    await repoAction("Share studio/ridge with team");
+    expect(requests).toHaveBeenCalledWith("makria_request", {
+      path: "projects/game/repository",
+      method: "PATCH",
+      body: { expected: null, game_repo: "studio/ridge" },
+    });
+    expect(host.textContent).toContain("Team · studio/ridge");
     await click("Reviews");
     expect(host.textContent).toContain("Independent review required");
     expect(host.querySelector("script")).toBeNull();
@@ -123,6 +150,7 @@ it("shares an edited plan only after confirmation and enforces independent revie
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    localStorage.clear();
     vi.unstubAllGlobals();
   }
 });

@@ -28,6 +28,10 @@ Select Overview in the project sidebar and enter a local alias. The server appli
 
 Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Keep it on a private loopback server. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
 
+## Connect a checkout
+
+See [repository setup](../desktop/README.md#link-a-game-repository). A shared GitHub identifier is optional. Test with a separate game repository and a second member who has their own checkout.
+
 ## Try the review flow
 
 1. Create a game, open **Team & agents** and add a personal agent. Use **Invite teammate** to issue a one-use, seven-day invitation. The default Contributor can create tasks and propose knowledge. The Director has full admin permissions. For narrower review access, create a role through the API with e.g. `["artifact.approve:world"]`.
@@ -49,6 +53,7 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | --- | --- | --- |
 | GET, POST | `/projects` | Create with `name` and optional `slug`, `description`, `game_repo` |
 | GET | `/projects/{p}`, `/projects/{p}/members` | Project details and member IDs |
+| PATCH | `/projects/{p}/repository` | Admin only. Supply both `expected` (current value) and `game_repo` (new value). Each is a GitHub owner/name or null. Stale values return 409. |
 | GET, POST | `/projects/{p}/roles` | Supply `name`, `permissions` and optional `description`, `responsibilities` |
 | GET, PATCH, DELETE | `/projects/{p}/roles/{role}` | Used roles cannot be deleted |
 | POST | `/projects/{p}/invitations`, `/invitations/{token}/accept` | Create with `role_ids` array, then redeem once |

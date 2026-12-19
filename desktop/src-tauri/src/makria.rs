@@ -30,7 +30,7 @@ fn allowed(method: &str, path: &str) -> bool {
                     | ["artifacts", _, "versions"]
                     | ["artifacts", _, "versions", _, "approve" | "reject"]
             )
-            | ("PATCH", ["tasks", _])
+            | ("PATCH", ["tasks", _] | ["projects", _, "repository"])
     )
 }
 
@@ -135,6 +135,8 @@ mod tests {
     #[test]
     fn restricts_desktop_requests() {
         assert!(allowed("GET", "projects/abc-123/desk"));
+        assert!(allowed("PATCH", "projects/abc-123/repository"));
+        assert!(!allowed("POST", "projects/abc-123/repository"));
         assert!(allowed("POST", "artifacts/abc/versions/1/approve"));
         for path in [
             "../agent/v1/runs/claim",

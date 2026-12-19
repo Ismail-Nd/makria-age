@@ -4,6 +4,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/projects", get(list).post(create))
         .route("/projects/{p}", get(project))
+        .route("/projects/{p}/repository", axum::routing::patch(repository))
         .route("/projects/{p}/members", get(members))
         .route("/projects/{p}/roles", get(roles).post(new_role))
         .route(
@@ -25,6 +26,7 @@ struct NewProject {
 
 async fn create(State(a): State<App>, h: Human, Json(b): Json<NewProject>) -> ResultApi {
     nonempty(&b.name)?;
+    validate_repo(b.game_repo.as_deref())?;
     let slug = b.slug.unwrap_or_else(|| Uuid::new_v4().to_string());
     nonempty(&slug)?;
     let mut tx = a.db.begin().await?;
@@ -305,4 +307,67 @@ async fn accept(State(a): State<App>, h: Human, Path(token): Path<String>) -> Re
     p.emit(ev::MEMBER_JOINED, "member", member, json!({}))
         .await?;
     p.finish(json!({"id":member,"project_id":id})).await
+}
+
+// Only a GitHub owner/name crosses the shared API. Never store a local path or remote URL.
+fn validate_repo(value: Option<&str>) -> ResultApi<()> {
+    let Some(value) = value else { return Ok(()) };
+    let (owner, name) = value.split_once('/').ok_or(INVALID)?;
+    if owner.is_empty()
+        || owner.len() > 39
+        || owner.starts_with('-')
+        || owner.ends_with('-')
+        || !owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || matches!(name, "" | "." | "..")
+        || name.len() > 100
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepositoryChange {
+    expected: Value,
+    game_repo: Value,
+}
+
+async fn repository(
+    State(a): State<App>,
+    h: Human,
+    Path(id): Path<Uuid>,
+    Json(change): Json<RepositoryChange>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    let expected: Option<String> = decode(change.expected)?;
+    let next: Option<String> = decode(change.game_repo)?;
+    validate_repo(next.as_deref())?;
+    let updated = sqlx::query(
+        "UPDATE projects SET game_repo=$2 WHERE id=$1 AND game_repo IS NOT DISTINCT FROM $3",
+    )
+    .bind(id)
+    .bind(&next)
+    .bind(&expected)
+    .execute(&mut *p.tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(CONFLICT);
+    }
+    if next != expected {
+        p.emit(
+            "project.repository_changed",
+            "project",
+            id,
+            json!({"name":next}),
+        )
+        .await?;
+    }
+    p.finish(json!({"game_repo":next})).await
 }

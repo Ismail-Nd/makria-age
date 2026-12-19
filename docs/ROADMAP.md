@@ -43,12 +43,12 @@ Built by two parallel agents (Codex `gpt-6.3-astra` + Claude) on separate worktr
 
 ## Desktop-only update
 
-The single-window desktop client replaces all Studio web UI work. The next desktop packages cover authenticated member profiles, project-to-repository mapping, and running approved jobs from the task board. Keep the local workspace private until those controls are verified.
+The single-window desktop client replaces all Studio web UI work. The next desktop packages cover authenticated member profiles and running approved jobs from the task board. Keep the local workspace private until those controls are verified.
 
 ## AGE desktop milestone
 
-The source fork and plan-to-task workflow are in place. Next, bind each game project to a checkout and verify a task-to-editor handoff with separate team accounts. Require explicit confirmation when sharing local content.
+The source fork and plan-to-task workflow are in place. Per-member checkout linking is available. Next, verify a task-to-editor handoff with separate team accounts. Require explicit confirmation when sharing local content.
 
 ## Unified desktop workspace
 
-On-demand local image previews, full-width agent sessions, read-only Git review and IDE handoff are available. Next verify launch against an installed engine, bind a shared project to a checkout, and connect engine captures to the selected session.
+On-demand local image previews, full-width agent sessions, read-only Git review and IDE handoff are available. Next verify launch against an installed engine, verify two independent game checkouts on separate devices, and connect engine captures to the selected session.

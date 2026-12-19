@@ -37,3 +37,7 @@ Model-provider API keys · GitHub App private key & installation tokens · game 
 ## Local engine launch
 
 Play runs project code with the desktop user’s permissions. The main window requests confirmation before invoking play_game. Rust validates the relative manifest against the canonical checkout, rejects external targets, and launches the installed engine directly without a shell. Only run trusted projects. This command is not offered as a runner tool.
+
+## Local repository boundary
+
+The native inspector accepts Git checkout roots and returns only the root and an optional GitHub slug. The shared API accepts only owner/name or null. A matching remote string is a convenience check and does not prove repository ownership or content integrity. Local storage is visible to users of the same OS profile. No repository credentials or file access are granted to the shared runner by this link.

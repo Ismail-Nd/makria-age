@@ -708,3 +708,30 @@
     padding: var(--sidebar-content-inset);
   }
 }
+.mk-repository {
+  padding: var(--floating-content-inset);
+  margin-bottom: var(--command-content-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  display: grid;
+  gap: var(--sidebar-control-gap);
+  overflow-wrap: anywhere;
+}
+.mk-repository header {
+  display: flex;
+  align-items: center;
+  gap: var(--sidebar-control-gap);
+}
+.mk-repository p,
+.mk-repository small {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  user-select: text;
+}
+.mk-repository .mk-error {
+  color: var(--age-error);
+}
+.mk-repository button {
+  font-size: 0.8125rem;
+  white-space: normal;
+}

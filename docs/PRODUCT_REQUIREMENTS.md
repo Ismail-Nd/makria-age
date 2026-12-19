@@ -187,3 +187,7 @@ MAKRIA GAME STUDIO
 - AI cost per accepted deliverable.
 - Number of cross-agent dependency notices that led to action.
 - Playable build available within 15 min of merge.
+
+## Project repository acceptance
+
+A member can link, replace, reopen and forget a local Git checkout per project. Invalid roots or conflicting GitHub origins leave the existing link intact. Only admins may change the team repository. Local folder paths stay off the repository API.

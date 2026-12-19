@@ -90,3 +90,7 @@ Microservices, message brokers (Kafka/NATS/Redis), Kubernetes, vector databases,
 - Exact Agent Gateway tool surface and JSON schemas (`packages/contracts`).
 - Lease/heartbeat timings and crash-recovery semantics for runs.
 - Build serving: same-origin path vs separate domain (security of untrusted game JS → prefer separate origin, e.g. `play.<domain>`, sandboxed iframe).
+
+## Repository selection
+
+The desktop verifies a selected checkout root with local Git and reads origin without network access. Switching projects restores the verified folder through the existing editor selection handler. Background refresh leaves the active folder alone. Shared project metadata is separate from the local checkout.

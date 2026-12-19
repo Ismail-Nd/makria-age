@@ -5,6 +5,7 @@ pub async fn snapshot(State(app): State<App>, h: Human, Path(id): Path<Uuid>) ->
     let mut p = Project::open(&app.db, id, h, false).await?;
     let mut data=sqlx::query_scalar::<_,Value>(
         "SELECT jsonb_build_object(
+        'game_repo',(SELECT game_repo FROM projects WHERE id=$1),
         'tasks',ARRAY(SELECT to_jsonb(t)||jsonb_build_object('dependencies',ARRAY(
             SELECT depends_on_task_id FROM task_dependencies WHERE task_id=t.id))
             FROM tasks t WHERE project_id=$1 ORDER BY priority DESC,created_at DESC),

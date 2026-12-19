@@ -245,6 +245,39 @@ async fn studio_workflow() {
     );
     bob.post(&accept, json!({})).await;
     status(bob.req("POST", &accept), 404).await;
+    let repo_path = format!("{p}/repository");
+    let link = json!({"expected":null, "game_repo":"studio/harbor"});
+    status(bob.req("PATCH", &repo_path).json(&link), 403).await;
+    for bad in [
+        "/private/folder",
+        "https://secret@github.com/org/repo",
+        "user/..",
+        "org/repo/extra",
+    ] {
+        status(
+            alice
+                .req("PATCH", &repo_path)
+                .json(&json!({"expected":null,"game_repo":bad})),
+            400,
+        )
+        .await;
+    }
+    ok(alice.req("PATCH", &repo_path).json(&link)).await;
+    status(alice.req("PATCH", &repo_path).json(&link), 409).await;
+    let snapshot = bob.get(&format!("{p}/desk")).await;
+    assert_eq!(snapshot["game_repo"], "studio/harbor");
+    assert!(
+        snapshot["activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "project.repository_changed")
+    );
+    ok(alice
+        .req("PATCH", &repo_path)
+        .json(&json!({"expected":"studio/harbor","game_repo":null})))
+    .await;
+    assert!(bob.get(&p).await["game_repo"].is_null());
     let tasks = format!("{p}/tasks");
     status(
         bob.req("POST", &tasks).json(&json!({"title":"Forbidden"})),

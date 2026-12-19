@@ -15,6 +15,13 @@ desktop/start.sh
 
 The Linux menu entry launches the current checkout. Reinstall it after moving the project. AGE retains the pilot's application identifier so existing sessions and settings stay available. The script reuses the local API or starts it on loopback. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. Development profiles are private to this installation. No browser interface or model API key is required.
 
+## Link a game repository
+
+1. In **Overview**, sign in and select or create a shared project.
+2. Under **Game repository**, choose **Choose folder** and select an existing Git checkout root, or choose **Link current folder**. AGE checks the folder with Git and remembers it on this device per project and member. Returning to the project restores its folder. **Unlink folder** forgets the mapping and leaves the files in place.
+3. A project admin can optionally share the GitHub owner/name from a recognized HTTPS or SSH origin after confirmation. When a team repository is set, choose a checkout with that origin. Each teammate supplies their own folder. **Remove team link** clears the shared identifier while preserving local folders.
+4. If you switch folders, use **Check repository** and **Open linked folder** to return. AGE hides Plan to task for a mismatched linked project. Local-only Git checkouts work without GitHub. Linking does not clone, push, or upload the checkout.
+
 ## Working with a game
 
 - Choose **Open game folder**. The sidebar lists local scene files. Open **Team & agents** for member roles, personal agents and runs. Choose **Assets** to open the preview panel. The asset strip shows project images, with screenshots and captures first. Select a thumbnail to preview it. Scene selection displays file information only. Use Refresh after changing project assets.
@@ -22,7 +29,7 @@ The Linux menu entry launches the current checkout. Reinstall it after moving th
 - Select the arrow beside **Open in IDE** to save an installed editor for this profile. Open in IDE passes the active checkout directory, including a session worktree when applicable.
 - **Play** becomes available for a detected project.godot or .uproject. Choose the manifest in the status bar when there are several. Confirm only for a trusted project. AGE starts a separate process using godot4, godot or UnrealEditor on the desktop search path. Set AGE_GODOT or AGE_UNREAL to an absolute editor executable outside the checkout in the launching environment to override discovery. A successful spawn does not verify that the game loaded. There is no live viewport stream in this build.
 - Select the destination project in **Overview**. Use your installed, signed-in coding harness. A new profile prefers Codex when available. Saved provider and project choices take precedence. Once the active session has a plan, members with task creation rights can select **Plan to task**.
-- Review the destination and edit the title, brief and assignment before **Save**. Cancel discards the draft. Only the saved task goes to the shared API. An editor folder and a team project are still selected independently.
+- Review the destination and edit the title, brief and assignment before **Save**. Cancel discards the draft. Only the saved task goes to the shared API. Check the project name before sharing.
 - The local runner remains responsible for queued jobs. Windows packaging, production identity and live engine control remain pending.
 
 ## Design conventions

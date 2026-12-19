@@ -82,3 +82,7 @@ Restored MonoCode’s neutral defaults and applied shared theme tokens to the ga
 ## 2026-12-19 — Unified desktop workspace
 
 Removed the Game and Game desk tabs. The shared project sidebar opens team pages alongside the existing agent session. Ctrl+Shift+K toggles the project panel. Checked TypeScript, the frontend build and Tauri debug build. All 119 focused tests passed, including draft preservation, panel switching, preview restoration and review permissions. Verified startup and the project sign-in panel in a 917-pixel-wide Linux window. Signed-in navigation used a mocked bridge in tests. Local folders and shared project selection remain independent.
+
+## 2026-12-19 — Project repository linking
+
+Added checkout selection, per-member restoration, optional team GitHub origin and audited admin updates. Tested the API against PostgreSQL, inspected a temporary Git checkout, verified project switching and origin mismatch handling with mocked native calls, and rebuilt the desktop. The owner will select the real game checkout in AGE. Multi-device use and remote reachability remain unverified.

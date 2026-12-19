@@ -1,3 +1,4 @@
+import { useGameRepository } from "../../age/useGameRepository";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
@@ -63,6 +64,7 @@ type Run = {
   task: string;
 };
 type Desk = {
+  game_repo?: string | null;
   member: string;
   permissions: string[];
   members: Person[];
@@ -115,6 +117,8 @@ function Empty({ children }: { children: ReactNode }) {
   return <p className="mk-empty">{children}</p>;
 }
 type WorkspaceProps = {
+  cwd: string;
+  selectFolder: (path: string) => void;
   children: ReactNode;
   gameActive: boolean;
   onGame: () => void;
@@ -128,6 +132,8 @@ export function GameDesk({
   return enabled ? <TeamWorkspace {...props} /> : <>{props.children}</>;
 }
 function TeamWorkspace({
+  cwd,
+  selectFolder,
   children,
   gameActive,
   onGame,
@@ -195,6 +201,22 @@ function TeamWorkspace({
         p === right ||
         p === right.split(":")[0] + ":*",
     );
+  const repository = useGameRepository({
+    project: project?.id,
+    member: desk?.member,
+    shared: desk?.game_repo,
+    admin: !!can("project.admin"),
+    cwd,
+    select: selectFolder,
+    busy,
+    update: async (slug) => {
+      await mutate(
+        prefix + "repository",
+        { expected: desk?.game_repo ?? null, game_repo: slug },
+        "PATCH",
+      );
+    },
+  });
   function fail(e: unknown) {
     if (String(e) === "Sign in again.") {
       reset();
@@ -659,6 +681,7 @@ function TeamWorkspace({
                         <h1>{project.name}</h1>
                         {project.description && <p>{project.description}</p>}
                       </div>
+                      {repository.panel}
                       <div className="mk-stats">
                         {(
                           [
@@ -814,9 +837,20 @@ function TeamWorkspace({
           <img src="/age.svg" alt="" />
           <strong>AGE</strong>
           {gameActive ? (
-            <span className="mk-project-name">
-              {project?.name || "Local workspace"}
-            </span>
+            <button
+              className="age-tab"
+              title="Open project overview"
+              disabled={!!modal}
+              onClick={() => {
+                go("Overview");
+                setOpenDesk(true);
+              }}
+            >
+              <span className="mk-project-name">
+                {project?.name || "Local workspace"}
+              </span>
+              <ChevronRight />
+            </button>
           ) : (
             <button className="age-tab" onClick={onGame}>
               <Folder />
@@ -824,7 +858,19 @@ function TeamWorkspace({
             </button>
           )}
           <div className="mk-drag" data-tauri-drag-region="" />
-          {gameActive && plan && can("task.create") && (
+          {gameActive && repository.mismatch && (
+            <button
+              className="age-tab"
+              disabled={!!modal}
+              onClick={() => {
+                go("Overview");
+                setOpenDesk(true);
+              }}
+            >
+              Check repository
+            </button>
+          )}
+          {gameActive && !repository.mismatch && plan && can("task.create") && (
             <button
               aria-label="Plan to task"
               className="age-share"
