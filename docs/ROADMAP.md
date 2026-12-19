@@ -40,3 +40,7 @@ Built by two parallel agents (Codex `gpt-6.3-astra` + Claude) on separate worktr
 **Integration (orchestrator):** merge both tracks, wire runner ↔ studio, run one real end-to-end agent run.
 
 [Unreal feasibility test and workstation plan](ENGINE_PILOT.md) — pending Windows validation before a change of engine.
+
+## Desktop-only update
+
+The single-window desktop client replaces all Studio web UI work. The next desktop packages cover authenticated member profiles, project-to-repository mapping, and running approved jobs from the task board. Keep the local workspace private until those controls are verified.

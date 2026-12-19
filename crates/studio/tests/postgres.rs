@@ -327,50 +327,26 @@ async fn studio_workflow() {
     status(proposal("note"), 409).await;
     let artifact = v["artifact_id"].as_str().unwrap();
     let versions = format!("/artifacts/{artifact}/versions");
-    for path in [
-        "/".to_owned(),
-        p.clone(),
-        format!("{p}/knowledge"),
-        format!("{p}/tasks"),
-        format!("{p}/activity"),
-        format!("{p}/pulse"),
-        format!("/runs/{}", id(&r)),
-    ] {
-        let html = |who: &Session| {
-            http.get(format!("{root}{path}"))
-                .header("cookie", &who.cookie)
-        };
-        let response = html(&alice).send().await.unwrap();
-        assert_eq!(response.status(), 200, "{path}");
-        let body = response.text().await.unwrap();
-        assert!(!body.contains("<script>danger"), "{path}");
-        if path.ends_with("knowledge") {
-            assert!(body.contains("Basalt"));
-            assert!(!body.contains(">Approve</button>"));
-            assert!(
-                html(&bob)
-                    .send()
-                    .await
-                    .unwrap()
-                    .text()
-                    .await
-                    .unwrap()
-                    .contains(">Approve</button>")
-            );
-        }
-        if path.ends_with("tasks") {
-            assert!(body.contains("Depends on MKR-2"))
-        }
-        if path.starts_with("/runs") {
-            assert!(body.contains("Drawing coast"))
-        }
+    let desk = alice.get(&format!("{p}/desk")).await;
+    assert_eq!(desk["docs"][0]["status"], "proposed");
+    assert_eq!(desk["docs"][0]["agentOwner"], desk["member"]);
+    assert_ne!(
+        bob.get(&format!("{p}/desk")).await["member"],
+        desk["member"]
+    );
+    assert_eq!(desk["runs"][0]["id"], r["id"]);
+    assert!(desk["runs"][0].get("token_hash").is_none());
+    assert!(
+        desk["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| !t["dependencies"].as_array().unwrap().is_empty())
+    );
+    status(alice.req("GET", &format!("{other_path}/desk")), 404).await;
+    for path in ["/", "/login", "/static/studio.js"] {
+        status(http.get(format!("{root}{path}")), 404).await;
     }
-    status(
-        http.get(format!("{root}{other_path}"))
-            .header("cookie", &alice.cookie),
-        404,
-    )
-    .await;
     let approve = format!("{versions}/1/approve");
     status(alice.req("POST", &approve), 403).await;
     assert_eq!(bob.post(&approve, json!({})).await["status"], "approved");

@@ -44,9 +44,7 @@ task = api(path + "/tasks", {
     "assignee_agent_id": agent["id"]})
 run = api("/tasks/" + task["id"] + "/runs", {})
 print(path, run["id"], agent["owner_member_id"], flush=True)
-conn.request("GET", "/runs/" + run["id"], headers=headers)
-page = conn.getresponse().read().decode()
-assert "makria-runner --owner " + agent["owner_member_id"] in page
+assert api(path + "/desk")["runs"][0]["status"] == "queued"
 subprocess.run(["target/debug/makria-runner", "--owner", agent["owner_member_id"]], check=True)
 assert api("/runs/" + run["id"])["status"] == "submitted"
 docs = api(path + "/artifacts")
@@ -56,7 +54,6 @@ assert version["status"] == "proposed"
 timeline = api("/runs/" + run["id"] + "/events")
 assert timeline[-1]["event"]["success"] is True
 assert any(row["event"].get("name") == "propose_artifact_version" for row in timeline)
-conn.request("GET", path, headers=headers)
-dashboard = conn.getresponse().read().decode()
-assert "Playtest checklist" in dashboard and "Needs an independent reviewer" in dashboard
+desk = api(path + "/desk")
+assert desk["docs"][0]["agentOwner"] == desk["member"]
 print("Verified a pending proposal", version["content_md"])

@@ -12,7 +12,6 @@ serde_json.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
-askama = "0.14"
 async-stream = "0.3"
 axum = "0.8"
 axum-extra = { version = "0.10", features = ["cookie-signed"] }

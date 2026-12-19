@@ -1,6 +1,6 @@
 # Running Makria Studio locally
 
-Use Rust 1.97 or newer, Cargo, a C linker, OpenSSL CLI (for generating local secrets) and rootless Podman. The Studio uses a local PostgreSQL database and vendored htmx 2.0.8. There is no frontend build, paid service or model key. Run commands from the workspace root.
+Use Rust 1.97 or newer, Cargo, a C linker, OpenSSL CLI (for generating local secrets) and rootless Podman. The desktop client uses Tauri, React and a Rust bridge to the local Axum API and PostgreSQL. See [desktop prerequisites](../desktop/README.md) before building. Run commands from the workspace root.
 
 ## First start
 
@@ -15,29 +15,31 @@ umask 077
   echo "SESSION_SECRET=$(openssl rand -hex 32)"
   echo "RUNNER_SHARED_SECRET=$(openssl rand -hex 32)"
   echo STUDIO_DEV_LOGIN=1
+  echo BIND_ADDR=127.0.0.1:8181
+  echo STUDIO_URL=http://127.0.0.1:8181
 ) > .env
-set -a
-. ./.env
-set +a
-cargo run -p studio
+cargo build --workspace
+desktop/build.sh
+desktop/install-launcher.sh
+desktop/start.sh
 ```
 
-Open [the Studio](http://127.0.0.1:8080/) and enter a local alias. The server applies migrations at startup. On later starts, run `infra/postgres.sh`, source the existing file as above and run Cargo again. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
+Enter a local alias in the desktop window. The server applies migrations at startup. On later starts, launch Makria Studio from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
 
 Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Keep it on a private loopback server. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
 
 ## Try the review flow
 
-1. Create a game, open its desk and add a personal agent. Use **Invite a teammate** to issue a one-use, seven-day invitation. The default Contributor can create tasks and propose knowledge. The Director has full admin permissions. For narrower review access, create a role through the API with e.g. `["artifact.approve:world"]`.
-2. Sign in under a second alias in a different browser profile and paste the token into **Join a team**.
+1. Create a game, open **Team & agents** and add a personal agent. Use **Invite teammate** to issue a one-use, seven-day invitation. The default Contributor can create tasks and propose knowledge. The Director has full admin permissions. For narrower review access, create a role through the API with e.g. `["artifact.approve:world"]`.
+2. Sign out, enter a second alias and paste the token into **Join project**.
 3. Use **Knowledge** to propose an artifact. Use **Tasks** to assign work to an agent, add dependencies and queue a run. Queued runs wait for a runner. The Studio never launches a harness itself.
-4. Follow **Activity** for live updates. Open a run to inspect its event records. Only an eligible human other than the authoring agent’s owner can approve its proposal.
+4. Follow **Activity** for recent updates. Under **Team & agents**, open a run to inspect its event records. Only an eligible human other than the authoring agent’s owner can approve its proposal.
 
 ## Configuration
 
 See [the environment example](../.env.example). The process reads exported variables. `DATABASE_URL` and `SESSION_SECRET` (at least 32 bytes) are required. `BIND_ADDR` defaults to `127.0.0.1:8080`. `STUDIO_URL` defaults to HTTP at that address. Set it to the externally reachable origin if a runner connects from elsewhere. HTTPS origins enable Secure cookies. Use TLS and disable development login before sharing access. `RUST_LOG=studio=debug` changes structured log filtering.
 
-To use GitHub login, configure an OAuth app with callback `<STUDIO_URL>/auth/github/callback`, export both `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and restart. Login begins at `/auth/github`. The server discards the GitHub access token after fetching the profile. Signed cookie sessions expire after 12 hours.
+GitHub OAuth is not wired into the desktop client. To test the backend OAuth endpoints, configure an OAuth app with callback `<STUDIO_URL>/auth/github/callback`, export both `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and restart. Login begins at `/auth/github`. The server discards the GitHub access token after fetching the profile. Signed cookie sessions expire after 12 hours.
 
 ## HTTP conventions
 
@@ -88,7 +90,7 @@ Use a trusted local development machine. Build both executables with `cargo buil
 
 1. Open the Studio, create a project and add a personal agent.
 2. Assign it a task such as “Use propose_artifact_version to propose a new note with key QA-1 containing a two-step camera test.”
-3. Choose **Run agent**. In a second terminal at the workspace root, export your local configuration with `set -a; . ./.env; set +a`. Copy the command on the queued run page. It uses your project membership ID.
+3. Choose **Queue run**. In a second terminal at the workspace root, export your local configuration with `set -a; . ./.env; set +a`. Copy the command in the run history dialog. It uses your project membership ID.
 4. The runner claims the oldest queued job for that membership and exits after one job. Refresh the timeline. Inspect proposed documents on the project dashboard. Invite a different member with approval rights for an independent decision.
 
 The opt-in command `python3 scripts/check-runner.py` uses a local dev login, creates a new Review lab project, runs Codex once and checks the timeline and unapproved proposal. It leaves the project visible under the alias `makria-test`. Normal Cargo tests never invoke a model.

@@ -18,11 +18,25 @@ cd "$src"
 if git apply --check --reverse "$patch" 2>/dev/null; then
     echo "Makria patch already applied"
 else
+    if git apply --check --reverse "$root/desktop/pilot.patch" 2>/dev/null; then
+        git apply --reverse "$root/desktop/pilot.patch"
+    fi
     git apply --check "$patch"
     git apply "$patch"
 fi
 cp "$root/desktop/makria.rs" src-tauri/src/
 cp "$root/desktop/MakriaStudio.tsx" src/app/shell/
+cp "$root/desktop/MakriaStudio.test.ts" src/app/shell/
+cp "$root/desktop/makria.css" src/styles/
+assets="$root/desktop/assets"
+cp "$assets/makria.svg" "$assets/horizon.svg" public/
+rsvg-convert "$assets/makria.svg" -o public/monocode.png
+for size in 32 128 256; do
+    name="${size}x${size}"
+    if [ "$size" = 256 ]; then name=128x128@2x; fi
+    rsvg-convert -w "$size" "$assets/makria.svg" -o "src-tauri/icons/$name.png"
+done
+cp public/monocode.png src-tauri/icons/icon.png
 if [ "${1:-}" = --prepare ]; then exit 0; fi
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build

@@ -17,7 +17,7 @@ Makria Game Studio is a **production environment for a small team building one g
 
 It is two connected systems:
 
-1. **The Studio** — a web app holding the team, roles, agents, tasks, shared knowledge (design docs, specs, decisions), discussions, reviews, activity, and the link to the game's repository and builds.
+1. **The Studio** — a desktop-only application holding the team, roles, agents, tasks, shared knowledge (design docs, specs, decisions), discussions, reviews, activity, and the link to the game's repository and builds.
 2. **The Game** — a real Godot project in its own Git repository, with its own CI, tests and playable builds. The Studio *operates on* the game; it does not contain it.
 
 What makes it distinct from "project management + chatbot":
@@ -99,7 +99,7 @@ MAKRIA GAME STUDIO
 **MVP success test ("the golden path"):** On a real project with ≥3 members:
 1. A member creates a task ("Implement double-jump per mechanic spec M-3") and assigns it to their agent.
 2. The agent retrieves the linked mechanic spec and relevant code, works in an isolated workspace, runs the game's tests, and opens a PR on the game repo.
-3. CI builds a web export of that PR; the build appears in the Studio and is playable in the browser.
+3. CI produces a playable build of that PR for launch from the desktop studio.
 4. Another human reviews the PR (the agent cannot), approves, and merges; the task closes; the activity feed shows the full chain.
 5. A design-side agent, on a separate task, proposes an update to the mechanic spec; the gameplay agent's owner is notified that a spec their open task depends on changed.
 

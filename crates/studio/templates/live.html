@@ -1,3 +1,0 @@
-<section class="panel"><div class="bar"><h2>Studio log</h2><small id="live">Connecting</small></div>
-<div class="feed {{ page }}" data-stream="/api/v1/projects/{{ pid }}/stream?cursor={{ cursor }}" hx-get="/projects/{{ pid }}/pulse" hx-trigger="refresh from:body delay:200ms" hx-swap="innerHTML">
-{% include "activity.html" %}</div></section>

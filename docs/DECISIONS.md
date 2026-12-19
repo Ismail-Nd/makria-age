@@ -102,3 +102,7 @@ Format: ID · Title · Status (Proposed | Accepted | Superseded) · Context → 
 ## ADR-018 — MonoCode desktop pilot (2026-12-19)
 
 Use the pinned React/Tauri edition of MonoCode as a desktop shell. Keep Axum, PostgreSQL, the runner and MCP server in Rust. This is a scoped exception to the Rust-only UI preference. Maintain a small patch and original integration sources in desktop/ rather than importing the entire upstream tree. The web UI remains available. The pilot connects to the local Studio without sharing credentials with MonoCode sessions.
+
+## ADR-019 — Desktop only (2026-12-19)
+
+The owner confirmed the desktop is the sole product interface. Supersedes ADR-018's second-window design. Remove the Askama/htmx frontend. Render the team workspace inside the same desktop shell as coding sessions. Restrict the Rust bridge to the main window and a fixed loopback API. The development profile is local and does not establish secure team authentication.

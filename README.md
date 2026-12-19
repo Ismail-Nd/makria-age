@@ -1,8 +1,8 @@
 # Makria Game Studio
 
-A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a real Godot game repository.
+A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a shared game repository.
 
-**Status** — Local Rust studio with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Claude support and Godot integration are planned.
+**Status** — Desktop-only Tauri application and local Rust service with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Launch **Makria Studio** from the Linux app menu. Ctrl+Shift+K toggles the code workspace.
 
 ## Documentation
 | Document | Purpose |

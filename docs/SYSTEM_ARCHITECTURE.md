@@ -1,10 +1,8 @@
-# System Architecture — Proposal (Phase 0)
+# Makria Studio architecture
 
-> Implementation checkpoint — Axum, Askama, PostgreSQL and the Rust runner now support signed-in Codex via stdio MCP. See [development setup](DEVELOPMENT_SETUP.md) for the current system.
+The desktop window is the only user interface. The Tauri client renders the project desk and the coding workspace inside one shell. The React layer uses a Rust command with an allowlist of operations. The command holds the signed profile session in memory and talks to the loopback Axum API. The API owns PostgreSQL access, authorization and the event log. The runner and stdio MCP server are separate Rust executables. Studio pages, static file routes and the former secondary window were retired in ADR-019.
 
-Status: **Proposed** · Date: 2026-12-19 · Phase 1 will refine this into the binding architecture.
-
-> **Stack update (2026-12-19):** the owner chose an all-Rust, zero-cost stack. Read "Next.js" as **Axum + Leptos**, "Python worker" as **Rust worker**, "Godot" as **Bevy**, and "model providers" as **Ollama + free API tiers**. The architecture shape and flows below are unchanged. See ADR-012…014 and FREE_WORKSTATION.md.
+See [desktop architecture and setup](../desktop/README.md). The remaining Phase 0 material records the earlier proposal. ADR-019 takes precedence over web interface and stack references below.
 
 ## 1. Principles
 

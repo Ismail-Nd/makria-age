@@ -1,10 +1,10 @@
 mod auth;
+mod desk;
 mod events;
 mod gateway;
 mod knowledge;
 mod tasks;
 mod team;
-mod ui;
 
 use axum::{
     Json, Router,
@@ -86,7 +86,7 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
     Ok(Router::new()
         .route("/api/v1/ready", get(ready))
         .merge(auth::routes(app.config.dev_login))
-        .merge(ui::routes())
+        .route("/api/v1/projects/{id}/desk", get(desk::snapshot))
         .nest(
             "/api/v1",
             team::routes()

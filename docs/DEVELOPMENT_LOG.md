@@ -62,3 +62,7 @@ Built the pinned upstream frontend and customized desktop shell on Linux. Tested
 ## 2026-12-19 — Unreal discovery experiment
 
 Added an opt-in Rust loopback discovery example. Two protocol tests and the synthetic HTTP exchange passed. Live Unreal and Blender remain untested. See ENGINE_PILOT.md for the workstation plan.
+
+## 2026-12-19 — Makria desktop redesign
+
+Replaced the separate HTML frontend and second desktop window with one Tauri interface. Added a project switcher, task editing, member and agent controls, version reviews, activity and run history. Reused the coding workspace in development mode. Added original Makria artwork and a Linux launcher. The Rust bridge tested read access with a live development profile. Automated tests cover protected project data, the absence of web pages, switching workspaces, preserving an editor draft and blocking approval of an owner's agent proposal. Local aliases and manual runner startup remain development limitations.

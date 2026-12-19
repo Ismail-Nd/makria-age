@@ -1,24 +1,28 @@
-# Makria desktop pilot
+# Makria Studio for Linux
 
-The source of the desktop shell is [MonoCode 0.16.0](https://github.com/hardbeat920/monocode/tree/09d04436babb39ad72198cdf22f735067027fc04). Its MIT terms and provider notices are retained in LICENSE and NOTICE. The patch and two new source files live here. The generated checkout and build output live in the ignored .local directory. Edit the tracked files here because the preparation step copies them into the checkout.
+Launch **Makria Studio** from your app menu or run `desktop/start.sh`. The Tauri app owns the full interface. Its production workspace opens by default. Sign in with a local development alias or open the code workspace directly. Use Ctrl+Shift+K to switch modes while preserving open sessions. The Studio and agent tools appear in one window. Local coding sessions still have their own context and do not automatically execute queued project tasks.
 
-## Local Linux workflow
+## Build
 
-Start with [Studio setup](../docs/DEVELOPMENT_SETUP.md) to create a private .env and local database. Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), Git, Node, npm, curl and Rust. From the repository root run
+Follow [local setup](../docs/DEVELOPMENT_SETUP.md) for PostgreSQL and the private environment file. Install Git, Node, npm, curl, Rust, rsvg-convert and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Run these commands from the root.
 
 ```sh
 cargo build --workspace
 desktop/build.sh
+desktop/install-launcher.sh
 desktop/start.sh
 ```
 
-The launch script reuses a healthy local Studio or starts a dedicated loopback server for this session. It assumes the local Podman development database. The default port is 8181. Use MAKRIA_DESKTOP_PORT=8080 if the existing Studio is on 8080. The frontend is embedded in the debug executable. No Vite server is needed at runtime.
+The launcher points at the current checkout. Reinstall it after moving the project. The script reuses a compatible local API or starts the API on loopback for this session. The default port is 8181. Set MAKRIA_DESKTOP_PORT to match an existing server if needed. The API has no browser UI. The desktop client supports development profiles only. Keep the deployment private.
 
-Choose **Makria Studio** in the sidebar and use a local development alias. The studio opens a dedicated window with navigation restricted to that loopback origin. External OAuth redirects are outside this pilot. The app ID is com.makrialabs.studio.pilot so existing MonoCode sessions remain separate. There is no new remote Tauri permission. Native MonoCode sessions and Studio runs remain independent. Only tasks run via the Makria runner receive the Studio permission and audit controls. Keep this development setup private.
+## Implementation
 
-## Checks
+The shell builds from [MonoCode 0.16.0](https://github.com/hardbeat920/monocode/tree/09d04436babb39ad72198cdf22f735067027fc04). See LICENSE and NOTICE for attribution. The generated checkout lives in .local/monocode. Change the tracked sources here and run desktop/build.sh to rebuild. The build uses pilot.patch only to migrate the previous local checkout.
 
-- Run the Studio tests with DATABASE_URL exported. The readiness test expects the exact service identity, then 503 on database failure.
-- Run desktop/build.sh --prepare to verify and apply the pinned patch without building.
-- MAKRIA_SMOKE_TEST=1 desktop/start.sh requests one click on the sidebar button at startup. Check for the Studio window load in stderr and the Studio page request in server logs. Close both windows when done.
-- Release signing, full Makria branding, remote sign-in, Windows packaging and unified session management are separate milestones.
+MakriaStudio.tsx owns the desktop workspace and mounts the coding editor on demand. The Rust command in makria.rs restricts requests to the main window and a set of loopback API operations. Session cookies and CSRF tokens stay in Rust. Workspace activity refreshes every 15 seconds while active. No API key is needed.
+
+## Verification
+
+From .local/monocode, run `npm test -- src/app/shell/MakriaStudio.test.ts` and `cargo test --locked -p monocode --lib makria::tests`. For an existing makria-test profile with a project on a running API, add the integration test with `cargo test --locked -p monocode --lib makria::live_desktop_session -- --ignored`. The test signs in, reads the project snapshot and signs out.
+
+Windows packaging, production sign-in and automatic job execution are pending.

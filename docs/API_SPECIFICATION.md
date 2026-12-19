@@ -55,3 +55,7 @@ Status: **Outline**. Phase 1 produces the OpenAPI document and shared JSON Schem
 
 ### Desktop readiness
 GET /api/v1/ready is unauthenticated. A healthy database returns HTTP 200 with `{"service":"makria-studio","protocol":1}`. Database failure or a one-second timeout returns HTTP 503. This is a compatibility check only, never an authentication mechanism.
+
+### Desktop snapshot
+
+Authenticated GET /api/v1/projects/{id}/desk returns the caller's project membership and permissions, task dependencies, agents, members, roles, document versions, up to 50 recent runs and 60 recent events. It omits worker credentials and run token hashes. The server no longer serves browser pages. All changes still go through the existing permission-checked mutation routes.
