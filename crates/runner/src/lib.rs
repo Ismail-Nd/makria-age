@@ -1,1 +1,374 @@
-pub fn placeholder() {}
+//! One Codex assignment at a time. Project credentials stay in the runner.
+use chrono::Utc;
+use contracts::{HarnessKind, RunAssignment, RunEvent, RunEventRecord};
+use mcp::Secret;
+use reqwest::{Client, StatusCode};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    time::timeout,
+};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+struct Workspace(PathBuf);
+impl Workspace {
+    fn new() -> std::io::Result<Self> {
+        let path = env::temp_dir().join(format!("makria-{}", Uuid::new_v4()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Run<'a> {
+    http: &'a Client,
+    url: String,
+    job: &'a RunAssignment,
+    seq: u64,
+}
+impl Run<'_> {
+    async fn post(&self, path: &str, data: Value) -> Result<()> {
+        self.http
+            .post(format!("{}/{path}", self.url))
+            .bearer_auth(&self.job.run_token)
+            .json(&data)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+    async fn event(&mut self, event: RunEvent) -> Result<()> {
+        self.seq += 1;
+        let record = RunEventRecord {
+            run_id: self.job.run_id,
+            seq: self.seq,
+            at: Utc::now(),
+            event,
+        };
+        self.post("events", json!([record])).await
+    }
+
+    async fn execute(&mut self, origin: &str) -> Result<String> {
+        let job = self.job;
+        if job.studio_url != format!("{origin}/api/agent/v1") {
+            return Err("unexpected Studio origin or API path".into());
+        }
+        if !job.harness_preference.contains(&HarnessKind::Codex)
+            || job.repo.is_some()
+            || !job.writable_paths.is_empty()
+        {
+            return Err("requires a Codex knowledge assignment without repository access".into());
+        }
+        let mcp = env::current_exe()?
+            .with_file_name("makria-mcp")
+            .canonicalize()?;
+        let work = Workspace::new()?;
+        let token = Secret::new(&job.run_token);
+        let mut cmd = Command::new("codex");
+        cmd.env_clear();
+        for name in [
+            "PATH",
+            "HOME",
+            "USER",
+            "LANG",
+            "CODEX_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_STATE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_RUNTIME_DIR",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.current_dir(&work.0)
+            .env(mcp::env::RUN_TOKEN, token.expose())
+            .env(mcp::env::STUDIO_URL, origin)
+            .env(mcp::env::RUN_ID, job.run_id.to_string())
+            .args([
+                "exec",
+                "--json",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "--disable",
+                "shell_tool",
+                "--disable",
+                "unified_exec",
+                "--disable",
+                "multi_agent",
+                "-c",
+                "web_search=\"disabled\"",
+                "-c",
+                "forced_login_method=\"chatgpt\"",
+                "-c",
+                "mcp_servers.makria.required=true",
+                // Allow only the server-authorized knowledge tools. No review action exists here.
+                "-c", r#"mcp_servers.makria.enabled_tools=["search_knowledge","read_artifact","propose_artifact_version"]"#,
+                "-c", r#"mcp_servers.makria.tools.search_knowledge.approval_mode="approve""#,
+                "-c", r#"mcp_servers.makria.tools.read_artifact.approval_mode="approve""#,
+                "-c", r#"mcp_servers.makria.tools.propose_artifact_version.approval_mode="approve""#,
+            ])
+            .arg("-c")
+            .arg(format!("mcp_servers.makria.command={}", json!(mcp)))
+            .arg("-c")
+            .arg(format!(
+                "mcp_servers.makria.env_vars={}",
+                json!(mcp::env::ALL)
+            ))
+            .arg("-")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn()?;
+        let prompt = format!(
+            "Use only Makria MCP tools. Do not access files, shell, network or other agents. Report any failure honestly.\n{}\nTask:\n{}",
+            job.system_prompt, job.prompt
+        );
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(prompt.as_bytes())
+            .await?;
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut outcome = Outcome::default();
+        let mut turns = 0;
+        while let Some(line) = lines.next_line().await? {
+            let v: Value = serde_json::from_str(&line)?;
+            match v["type"].as_str().unwrap_or_default() {
+                "turn.started" => {
+                    outcome.completed = false;
+                    turns += 1;
+                    if turns > job.limits.max_turns {
+                        return Err("turn limit exceeded".into());
+                    }
+                }
+                "turn.completed" => outcome.completed = true,
+                "turn.failed" | "error" => return Err("Codex reported an error".into()),
+                _ => {}
+            }
+            if let Some(event) = normalize(&v, &token) {
+                outcome.record(&event, &v);
+                self.event(event).await?;
+            }
+        }
+        outcome.finish(child.wait().await?.success())
+    }
+}
+
+#[derive(Default)]
+struct Outcome {
+    completed: bool,
+    failed_tool: bool,
+    summary: String,
+}
+impl Outcome {
+    fn record(&mut self, event: &RunEvent, raw: &Value) {
+        match event {
+            RunEvent::AssistantText { text } if raw["item"]["phase"] != "commentary" => {
+                self.summary.clone_from(text)
+            }
+            RunEvent::ToolResult { is_error: true, .. } => self.failed_tool = true,
+            _ => {}
+        }
+    }
+    fn finish(self, exited_ok: bool) -> Result<String> {
+        if !exited_ok || !self.completed || self.summary.trim().is_empty() {
+            return Err("Codex exited without a complete response".into());
+        }
+        if self.failed_tool {
+            return Err("Makria tool call failed".into());
+        }
+        Ok(self.summary)
+    }
+}
+
+// Never persist the harness transcript, tool arguments, or raw tool output.
+fn normalize(v: &Value, token: &Secret) -> Option<RunEvent> {
+    let item = &v["item"];
+    let scrub = |value: &Value| {
+        token
+            .redact(value.as_str().unwrap_or_default())
+            .chars()
+            .take(8000)
+            .collect::<String>()
+    };
+    let id = item["id"].as_str().map(|_| scrub(&item["id"]));
+    match (
+        v["type"].as_str()?,
+        item["type"].as_str().unwrap_or_default(),
+    ) {
+        ("thread.started", _) => Some(RunEvent::Started {
+            harness: HarnessKind::Codex,
+            session_id: Some(scrub(&v["thread_id"])),
+            model: None,
+        }),
+        ("item.completed", "agent_message") => Some(RunEvent::AssistantText {
+            text: scrub(&item["text"]),
+        }),
+        ("item.started", "mcp_tool_call") => Some(RunEvent::ToolCall {
+            id,
+            name: scrub(&item["tool"]),
+            input: Value::Null,
+        }),
+        ("item.completed", "mcp_tool_call") => Some(RunEvent::ToolResult {
+            id,
+            is_error: item["status"] != "completed"
+                || item["result"]["isError"] == true
+                || item["result"]["is_error"] == true
+                || !item["error"].is_null(),
+            summary: scrub(&item["tool"]),
+        }),
+        _ => None,
+    }
+}
+
+pub async fn run_once(origin: &str, owner: Uuid, secret: &Secret) -> Result<bool> {
+    let origin = origin.trim_end_matches('/');
+    let parsed = reqwest::Url::parse(origin)?;
+    if parsed.origin().ascii_serialization() != origin
+        || !(parsed.scheme() == "https"
+            || (parsed.scheme() == "http"
+                && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
+    {
+        return Err("use an HTTPS Studio origin or HTTP loopback".into());
+    }
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let base = format!("{origin}/api/agent/v1/runs");
+    let response = http
+        .post(format!("{base}/claim"))
+        .query(&[("owner_member_id", owner)])
+        .bearer_auth(secret.expose())
+        .send()
+        .await?
+        .error_for_status()?;
+    if response.status() == StatusCode::NO_CONTENT {
+        return Ok(false);
+    }
+    let job: RunAssignment = response.json().await?;
+    let mut run = Run {
+        http: &http,
+        url: format!("{base}/{}", job.run_id),
+        job: &job,
+        seq: 0,
+    };
+    eprintln!("Claimed {}", job.run_id);
+    let start = Instant::now();
+    let budget = Duration::from_secs(u64::from(job.limits.max_wall_minutes) * 60)
+        .saturating_sub(Duration::from_secs(15));
+    let result = timeout(budget, run.execute(origin))
+        .await
+        .unwrap_or_else(|_| Err("run timed out".into()));
+    let success = result.is_ok();
+    let summary = result.as_ref().ok();
+    let finished = run
+        .event(RunEvent::Finished {
+            success,
+            num_turns: None,
+            duration_ms: Some(start.elapsed().as_millis() as u64),
+            summary: summary.cloned(),
+        })
+        .await;
+    run.post("complete",json!({"success":success,"summary":summary,"failure_reason":result.as_ref().err().map(|e|e.to_string())})).await?;
+    finished?;
+    result?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_recorded_codex_stream() {
+        let events: Vec<_> = include_str!("../../../fixtures/harness/codex_exec_stream.jsonl")
+            .lines()
+            .filter_map(|s| {
+                normalize(
+                    &serde_json::from_str(s).unwrap(),
+                    &Secret::new("credential"),
+                )
+            })
+            .collect();
+        assert_eq!(events.len(), 3);
+        assert!(matches!(events[0], RunEvent::Started { .. }));
+        assert!(matches!(&events[2],RunEvent::AssistantText{text} if text=="ok"));
+    }
+    #[test]
+    fn hides_secrets_and_tool_arguments() {
+        let secret = Secret::new("private-token");
+        for v in [
+            json!({"type":"item.started","item":{"type":"mcp_tool_call","tool":"read_artifact","arguments":{"text":"private-token"}}}),
+            json!({"type":"item.completed","item":{"type":"agent_message","text":"private-token"}}),
+        ] {
+            assert!(
+                !json!(normalize(&v, &secret).unwrap())
+                    .to_string()
+                    .contains("private-token")
+            );
+        }
+    }
+    #[test]
+    fn completed_turn_cannot_mask_failed_mcp_call() {
+        let token = Secret::new("unused");
+        for item in [
+            json!({"status":"failed"}),
+            json!({"status":"completed","result":{"isError":true}}),
+            json!({"status":"completed","result":{"is_error":true}}),
+        ] {
+            let mut outcome = Outcome {
+                completed: true,
+                ..Default::default()
+            };
+            let mut call = json!({"type":"item.completed","item":item});
+            call["item"]["type"] = json!("mcp_tool_call");
+            let answer =
+                json!({"type":"item.completed","item":{"type":"agent_message","text":"Done"}});
+            for raw in [call, answer] {
+                outcome.record(&normalize(&raw, &token).unwrap(), &raw);
+            }
+            assert!(outcome.finish(true).is_err());
+        }
+    }
+    #[test]
+    fn commentary_alone_is_not_a_deliverable() {
+        let raw = json!({"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"Starting"}});
+        let mut outcome = Outcome {
+            completed: true,
+            ..Default::default()
+        };
+        outcome.record(&normalize(&raw, &Secret::new("unused")).unwrap(), &raw);
+        assert!(outcome.finish(true).is_err());
+    }
+    #[test]
+    fn workspace_is_removed() {
+        let work = Workspace::new().unwrap();
+        let path = work.0.clone();
+        assert!(path.is_dir());
+        drop(work);
+        assert!(!path.exists());
+    }
+}

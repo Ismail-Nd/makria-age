@@ -1,5 +1,7 @@
 # Security — Requirements & Threat Model (Phase 0)
 
+> Local development boundary — The worker secret can claim across projects. The owner filter selects work and does not authenticate members. Keep this server private. The runner clears inherited credentials, passes a scoped token to Codex and MCP, disables shell tools, uses a temporary read-only workspace and restricts MCP to knowledge operations. This is not container isolation. Only use trusted tasks. Assistant text is shared with the project.
+
 Status: **Proposed** · Date: 2026-12-19
 
 ## 1. Assets

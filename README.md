@@ -2,7 +2,7 @@
 
 A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a real Godot game repository.
 
-**Status:** Sprint 1 in progress — all-Rust studio, Godot game, agents on members' own Claude Code / Codex logins (no API keys). See [docs/FREE_WORKSTATION.md](docs/FREE_WORKSTATION.md).
+**Status** — Local Rust studio with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Claude support and Godot integration are planned.
 
 ## Documentation
 | Document | Purpose |

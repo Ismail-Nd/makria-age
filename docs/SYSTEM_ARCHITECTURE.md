@@ -1,5 +1,7 @@
 # System Architecture — Proposal (Phase 0)
 
+> Implementation checkpoint — Axum, Askama, PostgreSQL and the Rust runner now support signed-in Codex via stdio MCP. See [development setup](DEVELOPMENT_SETUP.md) for the current system.
+
 Status: **Proposed** · Date: 2026-12-19 · Phase 1 will refine this into the binding architecture.
 
 > **Stack update (2026-12-19):** the owner chose an all-Rust, zero-cost stack. Read "Next.js" as **Axum + Leptos**, "Python worker" as **Rust worker**, "Godot" as **Bevy**, and "model providers" as **Ollama + free API tiers**. The architecture shape and flows below are unchanged. See ADR-012…014 and FREE_WORKSTATION.md.

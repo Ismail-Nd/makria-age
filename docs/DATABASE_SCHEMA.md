@@ -1,5 +1,7 @@
 # Database Schema — Draft Domain Model (Phase 0)
 
+> The implemented schema is versioned in [migration 0001](../crates/studio/migrations/0001_studio.sql). The design below also covers future phases.
+
 Status: **Draft**. Phase 1 turns this into Drizzle schema + migrations. PostgreSQL 16+. All tables have `id uuid pk`, `created_at`, and (where mutable) `updated_at`. Every project-scoped table carries `project_id` for authorization filtering.
 
 ## Identity & team

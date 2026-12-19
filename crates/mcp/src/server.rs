@@ -288,10 +288,12 @@ mod tests {
             .unwrap();
         assert_eq!(resp["id"], "a");
         assert_eq!(resp["result"]["isError"], true);
-        assert!(resp["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("403"));
+        assert!(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("403")
+        );
 
         let resp = server.handle_line("{not json").await.unwrap();
         assert_eq!(resp["error"]["code"], PARSE_ERROR);
@@ -304,6 +306,9 @@ mod tests {
             .handle_line(r#"{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#)
             .await
             .unwrap();
-        assert_eq!(resp["result"]["protocolVersion"], SUPPORTED_PROTOCOL_VERSIONS[0]);
+        assert_eq!(
+            resp["result"]["protocolVersion"],
+            SUPPORTED_PROTOCOL_VERSIONS[0]
+        );
     }
 }

@@ -158,6 +158,7 @@ struct Run {
 #[derive(Template)]
 #[template(path = "studio.html")]
 struct Studio {
+    member_id: Uuid,
     csrf: Uuid,
     pid: Uuid,
     name: String,
@@ -231,6 +232,7 @@ async fn page(
     .fetch_one(&mut *p.tx)
     .await?;
     let mut view = Studio {
+        member_id: p.member,
         pid,
         name,
         csrf: h.csrf,

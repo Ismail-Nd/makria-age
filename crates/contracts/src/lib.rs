@@ -313,7 +313,10 @@ pub struct RunLimits {
 
 impl Default for RunLimits {
     fn default() -> Self {
-        Self { max_turns: 40, max_wall_minutes: 30 }
+        Self {
+            max_turns: 40,
+            max_wall_minutes: 30,
+        }
     }
 }
 
@@ -321,15 +324,41 @@ impl Default for RunLimits {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunEvent {
-    Started { harness: HarnessKind, session_id: Option<String>, model: Option<String> },
-    AssistantText { text: String },
-    ToolCall { id: Option<String>, name: String, input: serde_json::Value },
-    ToolResult { id: Option<String>, is_error: bool, summary: String },
+    Started {
+        harness: HarnessKind,
+        session_id: Option<String>,
+        model: Option<String>,
+    },
+    AssistantText {
+        text: String,
+    },
+    ToolCall {
+        id: Option<String>,
+        name: String,
+        input: serde_json::Value,
+    },
+    ToolResult {
+        id: Option<String>,
+        is_error: bool,
+        summary: String,
+    },
     /// Subscription quota signal from the harness (utilization 0.0–1.0).
-    RateLimit { window: Option<String>, utilization: Option<f64>, resets_at: Option<DateTime<Utc>>, status: Option<String> },
-    Finished { success: bool, num_turns: Option<u32>, duration_ms: Option<u64>, summary: Option<String> },
+    RateLimit {
+        window: Option<String>,
+        utilization: Option<f64>,
+        resets_at: Option<DateTime<Utc>>,
+        status: Option<String>,
+    },
+    Finished {
+        success: bool,
+        num_turns: Option<u32>,
+        duration_ms: Option<u64>,
+        summary: Option<String>,
+    },
     /// Something the runner could not map; kept for debugging.
-    Unknown { raw_type: String },
+    Unknown {
+        raw_type: String,
+    },
 }
 
 /// One event in the stream a runner posts to `POST /api/agent/v1/runs/:id/events`.
@@ -416,10 +445,16 @@ mod tests {
     #[test]
     fn permissions_support_wildcards_and_admin() {
         let granted = vec!["artifact.approve:*".to_string(), "task.create".to_string()];
-        assert!(permissions::allows(&granted, &permissions::artifact_approve("mechanic")));
+        assert!(permissions::allows(
+            &granted,
+            &permissions::artifact_approve("mechanic")
+        ));
         assert!(permissions::allows(&granted, permissions::TASK_CREATE));
         assert!(!permissions::allows(&granted, permissions::PR_MERGE));
-        assert!(permissions::allows(&["project.admin".into()], permissions::PR_MERGE));
+        assert!(permissions::allows(
+            &["project.admin".into()],
+            permissions::PR_MERGE
+        ));
     }
 
     #[test]
@@ -442,8 +477,14 @@ mod tests {
         };
         let v = serde_json::to_value(&ev).unwrap();
         assert_eq!(v["kind"], "rate_limit");
-        assert_eq!(serde_json::to_value(HarnessKind::ClaudeCode).unwrap(), json!("claude_code"));
-        assert_eq!(serde_json::to_value(ArtifactType::GddSection).unwrap(), json!("gdd_section"));
+        assert_eq!(
+            serde_json::to_value(HarnessKind::ClaudeCode).unwrap(),
+            json!("claude_code")
+        );
+        assert_eq!(
+            serde_json::to_value(ArtifactType::GddSection).unwrap(),
+            json!("gdd_section")
+        );
         let msg: AgentMessage = serde_json::from_value(json!({
             "type": "request_info", "to_agent": "world", "body": "Which biome is v1?"
         }))
@@ -473,11 +514,19 @@ mod tests {
             run_id: Uuid::new_v4(),
             seq: 3,
             at: Utc::now(),
-            event: RunEvent::ToolCall { id: Some("t1".into()), name: "read_artifact".into(), input: json!({"id": 1}) },
+            event: RunEvent::ToolCall {
+                id: Some("t1".into()),
+                name: "read_artifact".into(),
+                input: json!({"id": 1}),
+            },
         });
         roundtrip(&ProposeArtifactVersion {
             artifact_id: None,
-            new_artifact: Some(NewArtifact { artifact_type: ArtifactType::Mechanic, key: "M-3".into(), title: "Double jump".into() }),
+            new_artifact: Some(NewArtifact {
+                artifact_type: ArtifactType::Mechanic,
+                key: "M-3".into(),
+                title: "Double jump".into(),
+            }),
             base_version: None,
             content_md: "# Double jump".into(),
             rationale: "requested by task".into(),

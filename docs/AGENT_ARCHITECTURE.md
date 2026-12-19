@@ -1,5 +1,7 @@
 # Agent Architecture — Proposal (Phase 0)
 
+> Implemented subset — The owner queues a task. A one-shot Rust runner claims by membership, launches ephemeral Codex via stdin, and supplies the Studio origin to the MCP process. The MCP process adds the agent API prefix once. The runner forwards normalized events and marks the run submitted or failed. Human approval stays separate. See [setup](DEVELOPMENT_SETUP.md).
+
 Status: **Proposed** · Date: 2026-12-19
 
 ## 1. Model: human-directed, agent-executed

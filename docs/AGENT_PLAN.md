@@ -26,10 +26,12 @@ Status: ⏳ running · ✅ done · ⬜ queued
 | WP | Package | Agent | Status |
 |---|---|---|---|
 | 1.0 | Docs + `crates/contracts` (shared types) | Orchestrator | ✅ |
-| 1.1 | Studio server core: schema v1, authz, REST, agent API (Track A) | Astra-Backend | ⏳ |
-| 1.2 | Runner (harness adapters, workspaces) + MCP server (Track B) | Claude-Runner | ⏳ |
-| 1.3 | Review of 1.1 + 1.2 against contracts and security rules | Claude-Review | ⬜ |
-| 1.4 | Integration: runner ↔ studio, one real end-to-end agent run | Orchestrator | ⬜ |
+| 1.1 | Studio server core: schema v1, authz, REST, agent API (Track A) | Astra-Backend | ✅ |
+| 1.2 | MCP server + Codex knowledge runner in temporary workspaces | Claude-Runner → Astra | ✅ |
+| 1.3 | Independent review of 1.1 + 1.2 against contracts and security rules | Claude-Review | ⬜ |
+| 1.4 | Integration: runner ↔ studio, one real end-to-end agent run | Astra | ✅ |
+
+Astra verified the local integration during the Claude quota pause. Independent review remains open before broader use. The Claude adapter and repository isolation remain deferred to runner hardening and game integration.
 
 ### Phase 2 — Collaborative Studio
 | WP | Package | Agent | Status |

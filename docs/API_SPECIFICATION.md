@@ -1,5 +1,7 @@
 # API Specification — Outline (Phase 0)
 
+> For the implemented HTTP routes and runner protocol see [development setup](DEVELOPMENT_SETUP.md). The proposal below describes broader planned capabilities.
+
 Status: **Outline**. Phase 1 produces the OpenAPI document and shared JSON Schemas in `packages/contracts`. TS (Zod) and Python (Pydantic) types are generated from those schemas, so there is one source of truth.
 
 ## Conventions

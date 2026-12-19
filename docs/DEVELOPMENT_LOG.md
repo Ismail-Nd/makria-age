@@ -48,3 +48,9 @@
 - ⚠️ This machine's Claude subscription showed **99% weekly utilisation** (resets 2026-12-21 21:00 CAT). Plan: Codex carries the larger track.
 - Removed the `game/` Bevy prototype (owner-approved).
 - Sprint 1 started: shared `crates/contracts`, then two parallel agent tracks (see ROADMAP).
+
+## 2026-12-19 — Codex knowledge workflow
+
+Merged Studio and recovered MCP work, implemented the one-shot Rust runner and added an owner-specific terminal command on queued runs. The first smoke test recorded a submitted response despite a denied MCP call. Restricted the adapter to three knowledge tools with explicit per-tool configuration and made failed calls fail the run. Two subsequent live runs created pending QA-1 notes. The last test checked the dashboard, owner command and timeline as well. No approvals were issued. The initial failed experiment remains in the development history.
+
+29 Cargo tests passed against local PostgreSQL, including regression coverage for failed tools and commentary-only responses. Formatting and strict Clippy passed. Independent review, production worker authentication, repository isolation and Claude support remain open.

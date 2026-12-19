@@ -50,6 +50,11 @@
 {% include "live.html" %}
 {% else %}
 {% for r in runs %}<section class="panel"><small>@{{ r.handle }} / {{ r.status }}</small><h2>{{ r.title }}</h2><p>{{ r.summary }}</p>
+{% if r.owner && r.status=="queued" %}
+<details open><summary>Run locally with Codex</summary>
+<p>From your configured Studio terminal, process your oldest queued task in this project. Refresh this page to see the result.</p>
+<pre>target/debug/makria-runner --owner {{ member_id }}</pre></details>
+{% endif %}
 {% if r.status=="awaiting_input" %}<p>{{ r.question }}</p>
 {% if r.owner %}<form class="inline" data-api="/api/v1/runs/{{ r.id }}/answer"><input name="answer" aria-label="Answer" required><button>Answer</button></form>{% endif %}{% endif %}
 </section>{% endfor %}

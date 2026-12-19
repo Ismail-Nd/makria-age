@@ -81,3 +81,16 @@ cargo test -p studio -- --nocapture
 ```
 
 With `DATABASE_URL` exported, integration tests use real HTTP requests, migrations and an isolated temporary schema. The test user needs permission to create schemas. Without the variable the database test prints a skip notice under `--nocapture` and succeeds. No live GitHub or model credentials are used in tests.
+
+## Run a knowledge task with Codex
+
+Use a trusted local development machine. Build both executables with `cargo build --workspace`. Verify that `codex login status` reports ChatGPT. The runner uses your signed-in CLI and consumes its quota. Use a CLI supporting ephemeral exec, per-tool MCP approvals and `--ignore-user-config`. No model API keys are needed.
+
+1. Open the Studio, create a project and add a personal agent.
+2. Assign it a task such as “Use propose_artifact_version to propose a new note with key QA-1 containing a two-step camera test.”
+3. Choose **Run agent**. In a second terminal at the workspace root, export your local configuration with `set -a; . ./.env; set +a`. Copy the command on the queued run page. It uses your project membership ID.
+4. The runner claims the oldest queued job for that membership and exits after one job. Refresh the timeline. Inspect proposed documents on the project dashboard. Invite a different member with approval rights for an independent decision.
+
+The opt-in command `python3 scripts/check-runner.py` uses a local dev login, creates a new Review lab project, runs Codex once and checks the timeline and unapproved proposal. It leaves the project visible under the alias `makria-test`. Normal Cargo tests never invoke a model.
+
+This adapter supports knowledge search, artifact reading and proposing versions. It rejects repository work. Messages, asking the owner, continuous polling, fallback and automatic retries remain separate work. A successful run submits the response for review. A proposal is a separate record created only if the tool succeeds.
