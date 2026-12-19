@@ -1,0 +1,33 @@
+# Security — Requirements & Threat Model (Phase 0)
+
+Status: **Proposed** · Date: 2026-12-19
+
+## 1. Assets
+Model-provider API keys · GitHub App private key & installation tokens · game source code · design knowledge · user accounts/sessions · AI budget (financial asset) · audit log integrity.
+
+## 2. Threats & mitigations
+
+| Threat | Mitigation |
+|---|---|
+| **Prompt injection** via repo files, artifacts, comments, messages causing an agent to exfiltrate or misuse access | Untrusted-data rule in the system prompt; **server-side permission checks on every tool call** (the model cannot talk its way past them); no secrets in model context or sandbox; sandbox has **no network**; all agent outputs are reviewed proposals; tools are parameterised, with no free-form shell |
+| Agent escalating beyond owner's rights | Effective scope = role ∩ agent scopes ∩ owner's current perms, computed server-side and embedded in a short-TTL run token; re-validated per call |
+| Sandbox escape / host compromise | Container per run: non-root, `--network none`, read-only rootfs + workspace volume, cgroup CPU/mem/pids limits, seccomp default, no Docker socket inside; gVisor as hardening; worker host separate from Studio host in production |
+| Leaked provider/GitHub credentials | Secrets encrypted at rest (AES-256-GCM, master key from env/KMS, key versioning); never returned by the API; GitHub installation tokens minted per run (≤ 1 h), never persisted; `.env` never committed; secret scanning on both repos |
+| Malicious/buggy game build JS attacking the Studio | Serve builds from a **separate origin** (`play.` subdomain) in a sandboxed iframe; communicate only through `postMessage` with origin checks |
+| Runaway cost (loops, agent ping-pong) | Per-run/per-day budget caps checked before each model call; hop limits and rate limits on agent messages; owner-triggered runs in MVP; cost alerts |
+| Unauthorized merges / direction changes | GitHub ruleset: PR + 1 human approval + green CI; App has no admin/bypass; protected artifacts require role-based human approval; owner cannot approve their own agent's protected changes |
+| Webhook spoofing | Verify `X-Hub-Signature-256`; idempotent processing by delivery ID |
+| Cross-project data leakage | Every query filtered by `project_id` membership through one authorization helper; integration tests for tenant isolation |
+| Session/CSRF/XSS | HttpOnly, Secure, SameSite cookies; CSRF tokens on mutations; markdown rendered with sanitization; CSP headers |
+| Audit tampering | Append-only `events` table (no UPDATE/DELETE grants for the app role) |
+
+## 3. Data handling
+- Content sent to model providers: project design docs and code. **The owner must accept the provider's data-retention terms** (decision D-3).
+- Do not put personal data in agent context beyond member display names/handles.
+
+## 4. MVP security acceptance criteria
+- [ ] No API route returns project data to a non-member (automated tests).
+- [ ] Agent tool calls outside scope are rejected and logged (tests).
+- [ ] Sandbox container verified to have no network access (test: outbound connect fails).
+- [ ] Provider keys are only ever decrypted inside the worker process, and never logged.
+- [ ] GitHub ruleset blocks merging an agent PR without human approval (manual check, documented).

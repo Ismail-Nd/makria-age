@@ -1,0 +1,50 @@
+# Development Log
+
+## 2026-12-19 — Phase 0: Product discovery & technical research
+
+**Done**
+- Restated the product and defined the MVP golden path (PRODUCT_REQUIREMENTS.md).
+- Built the capability map, functional/non-functional requirements, ambiguities and assumptions.
+- Researched backend (Convex vs Postgres), auth, Godot (version, C# web export, CI/testing), agent orchestration options, knowledge model, GitHub App integration, sandboxing, realtime (RESEARCH_REPORT.md).
+- Drafted architecture, agent architecture, domain model, API outline, security model, risk register, ADR-001…011, roadmap with a detailed Sprint 1 backlog.
+
+**Verified facts relied on**
+- Godot 4 official releases cannot export C# projects to the web; the current stable line is 4.7.x.
+- Godot headless export + gdUnit4 run in GitHub Actions (community actions/images exist).
+- Convex is self-hostable under FSL-Apache-2.0 and has an official Python client.
+
+**Not done / intentionally deferred**
+- No code written (per Phase 0 instructions). No repositories, GitHub org, or paid infrastructure created.
+- Pricing figures for models/hosting must be re-verified before budgeting.
+
+**Decisions awaiting the project owner**
+- D-1 Game concept (genre, 2D/3D, scope)
+- D-2 Backend: PostgreSQL (recommended) vs Convex — ADR-002
+- D-3 AI provider, key ownership (studio key vs BYOK), monthly AI budget, acceptance of provider data terms
+- D-4 Hosting for team use and budget — ADR-004
+- D-5 GitHub organization + creation of two repos + GitHub App — ADR-008
+- D-6 GDScript-only — ADR-006
+- D-7 Review policy: all agent output human-reviewed, owner-triggered runs — ADR-010
+- D-8 Phase resequencing (walking skeleton; Phase 5 core before Phase 4 advanced) — ADR-011
+
+**Next**
+- On approval: Sprint 1 (see ROADMAP.md).
+
+## 2026-12-19 — Owner direction: free + Rust; workstation verified
+
+**Decisions (owner):** zero-cost setup; build in Rust; playable 3D game. Recorded as ADR-012 (all-Rust platform), ADR-013 (zero-cost stack), ADR-014 (Bevy engine). Superseded ADR-002/003/004/005/006.
+
+**Done**
+- Checked the workstation: Rust 1.100.1, Vulkan (Intel Iris Xe), Bevy native libs, Docker, Podman, PostgreSQL 18, Ollama, gh. See FREE_WORKSTATION.md.
+- Built `game/` — "Shard Run", an original playable 3D prototype in Bevy 0.20.1 (movement, jump, collisions, collectibles, HUD, restart). Game rules live in `game/src/logic.rs` with unit tests.
+
+**Remaining one-time setup:** `sudo pacman -S rust-wasm` + `cargo install wasm-bindgen-cli` for browser builds; free API keys for cloud models.
+**Watch:** only ~13 GB free on /home.
+
+## 2026-12-19 — Godot chosen; agents on subscription harnesses; prototype removed
+
+- Owner approved **Godot** as the engine (ADR-015) and asked for **no AI APIs**: agents run on members' own signed-in harnesses (ADR-016). UI is server-rendered Axum + Askama + htmx (ADR-017).
+- Spike verified: headless Claude Code runs on the subscription login (`apiKeySource: none`) and streams JSON events.
+- ⚠️ This machine's Claude subscription showed **99% weekly utilisation** (resets 2026-12-21 21:00 CAT). Plan: Codex carries the larger track.
+- Removed the `game/` Bevy prototype (owner-approved).
+- Sprint 1 started: shared `crates/contracts`, then two parallel agent tracks (see ROADMAP).

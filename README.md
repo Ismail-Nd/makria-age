@@ -1,0 +1,21 @@
+# Makria Game Studio
+
+A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a real Godot game repository.
+
+**Status:** Sprint 1 in progress — all-Rust studio, Godot game, agents on members' own Claude Code / Codex logins (no API keys). See [docs/FREE_WORKSTATION.md](docs/FREE_WORKSTATION.md).
+
+## Documentation
+| Document | Purpose |
+|---|---|
+| [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) | Product understanding, capability map, MVP + acceptance criteria, open questions |
+| [docs/FREE_WORKSTATION.md](docs/FREE_WORKSTATION.md) | Zero-cost Rust stack & workstation setup |
+| [docs/RESEARCH_REPORT.md](docs/RESEARCH_REPORT.md) | Technology research & comparisons |
+| [docs/SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md) | Proposed architecture & key flows |
+| [docs/AGENT_ARCHITECTURE.md](docs/AGENT_ARCHITECTURE.md) | Personal agents, runs, tools, coordination |
+| [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | Draft domain model |
+| [docs/API_SPECIFICATION.md](docs/API_SPECIFICATION.md) | API outline & contracts |
+| [docs/SECURITY.md](docs/SECURITY.md) | Threat model & security requirements |
+| [docs/RISK_REGISTER.md](docs/RISK_REGISTER.md) | Risks & mitigations |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture Decision Records |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Sprint plan |
+| [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md) | Progress log |
