@@ -1,5 +1,7 @@
 # Roadmap
 
+**Continuing development?** Start with the [current agent handoff](AGENT_HANDOFF.md) for assignments, dependencies and acceptance checks. It supersedes earlier work queues.
+
 > Sprint 1 checkpoint — Local Codex knowledge proposals verified through the Studio. Next up are independent review, member credentials and runner hardening before sharing with a team.
 
 Date: 2026-12-19 · Assumes 2-week sprints and a part-time team of 3–5. Dates are set once the owner confirms team capacity.

@@ -90,3 +90,7 @@ Added checkout selection, per-member restoration, optional team GitHub origin an
 ## 2026-12-19 — Repository synchronization
 
 Added clone-and-link, opt-in cloning by owner, one-minute branch sync and a Linux SSH launcher mode. Checked 127 UI tests, 6 focused native tests, TypeScript and the Tauri debug build. Two temporary Git checkouts exchanged commits against a local bare remote. Verified divergence, dirty files and origin mismatch behavior. An ephemeral SSH tunnel reached the local Studio readiness endpoint and closed on exit. No real GitHub push, external SSH host or physical second device was used.
+
+## 2026-12-19 — Transfer checkpoint
+
+Added the agent handoff with bounded assignments, baseline checks, branch return instructions and a progress ledger. The implementation baseline is 5aa22b9. The next independent packages are desktop authentication and Windows packaging. No game repository has been selected.

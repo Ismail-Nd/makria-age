@@ -1,5 +1,7 @@
 # Build Plan — Agents, Phases, Work Packages
 
+**Continuing development?** Start with the [current agent handoff](AGENT_HANDOFF.md) for assignments, dependencies and acceptance checks. It supersedes earlier work queues.
+
 How the platform gets built: **small work packages, phase by phase, by a roster of 5 agents, with at most 2 running at the same time.** No agent ever gets "the whole thing".
 
 ## Rules

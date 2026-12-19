@@ -1,5 +1,7 @@
 # AGE — Agentic Game Environment by Makria Labs
 
+**Continuing development?** Start with the [current agent handoff](docs/AGENT_HANDOFF.md) for assignments, dependencies and acceptance checks. It supersedes earlier work queues.
+
 A human-AI collaborative game development environment: every team member directs a personal AI agent, and together they build **one** game through shared, versioned project knowledge, controlled coordination, and human-reviewed contributions to a shared game repository.
 
 **Status** — Desktop-only Tauri application and local Rust service with a verified Codex knowledge proposal workflow. See [development setup](docs/DEVELOPMENT_SETUP.md) to run it. Launch **AGE — Makria Labs** from the Linux app menu. Ctrl+Shift+K toggles the shared project panel beside the agent conversation.
