@@ -1,7 +1,12 @@
 //! Synchronize only the approved checkout and branch. Never stage, commit or force push.
 use crate::fs::{expand_home, git_cmd_for_args, git_stdout};
 use crate::game_repository::{github_slug, inspect};
-use std::{path::Path, process::Stdio, sync::Mutex};
+use std::{
+    path::Path,
+    process::Stdio,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 static RUNNING: Mutex<()> = Mutex::new(());
 const CHANGED: &str = "Checkout changed. Check the branch and start sync again.";
@@ -30,8 +35,16 @@ fn validate(root: &Path, repo: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A connection that never answers must not block later syncs.
+const REACH: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
+
 fn git(root: &Path, args: &[&str]) -> Result<i32, String> {
-    git_cmd_for_args(args)
+    git_within(root, args, None)
+}
+
+fn git_within(root: &Path, args: &[&str], limit: Option<Duration>) -> Result<i32, String> {
+    let failed = |_| "Could not run Git.".to_string();
+    let mut child = git_cmd_for_args(args)
         .current_dir(root)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -39,10 +52,47 @@ fn git(root: &Path, args: &[&str]) -> Result<i32, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .ok()
-        .and_then(|s| s.code())
-        .ok_or_else(|| "Could not run Git.".into())
+        .spawn()
+        .map_err(failed)?;
+    if let Some(limit) = limit {
+        let end = Instant::now() + limit;
+        while child.try_wait().map_err(failed)?.is_none() {
+            if Instant::now() >= end {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ACCESS.into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let status = child.wait().map_err(failed)?;
+    status.code().ok_or_else(|| "Could not run Git.".into())
+}
+
+/// Git writes files one by one. If an LFS object is missing halfway, the checkout is left
+/// half-updated, so get every object before touching any file.
+fn fetch_lfs(root: &Path, commit: &str) -> Result<(), String> {
+    let installed = ["filter.lfs.process", "filter.lfs.smudge"]
+        .iter()
+        .any(|key| git(root, &["config", "--get", key]) == Ok(0));
+    let used = git(
+        root,
+        &[
+            "grep",
+            "-q",
+            "filter=lfs",
+            commit,
+            "--",
+            ":(glob)**/.gitattributes",
+        ],
+    )? == 0;
+    if installed && used && git(root, &["lfs", "fetch", "origin", commit])? != 0 {
+        return Err(
+            "Git LFS files could not be downloaded. Your checkout was not changed. Try again later."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn clean(root: &Path) -> Result<(), String> {
@@ -84,7 +134,7 @@ fn clean(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn sync(
+pub(crate) fn sync(
     root: &Path,
     approved: &str,
     push: bool,
@@ -104,9 +154,10 @@ fn sync(
     let head = git_stdout(root, &["rev-parse", "--verify", "HEAD"]);
     let target = format!("refs/heads/{approved}");
     let tracking = format!("refs/remotes/origin/{approved}");
-    let remote = match git(
+    let remote = match git_within(
         root,
         &["ls-remote", "--exit-code", "--heads", "origin", &target],
+        Some(REACH),
     )? {
         0 => {
             let spec = format!("{target}:{tracking}");
@@ -151,6 +202,14 @@ fn sync(
             if create {
                 return Err("Remote is ahead. Get updates before pushing.".into());
             }
+            fetch_lfs(root, &other)?;
+            // The download can take a while. Work saved meanwhile still pauses the update.
+            if branch(root)? != approved
+                || Some(&local) != git_stdout(root, &["rev-parse", "--verify", "HEAD"]).as_ref()
+            {
+                return Err(CHANGED.into());
+            }
+            clean(root)?;
             if git(
                 root,
                 &[
@@ -162,7 +221,7 @@ fn sync(
                 ],
             )? != 0
             {
-                return Err("Fast-forward blocked. Inspect your checkout in the IDE.".into());
+                return Err("Fast-forward blocked. An ignored local file can cause this. Inspect your checkout in the IDE.".into());
             }
             return Ok("updated");
         }
