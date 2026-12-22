@@ -182,6 +182,8 @@ impl Fixture {
             studio_url: root.clone(),
             session_secret: "s".repeat(40),
             github: None,
+            github_web: studio::GITHUB_WEB.into(),
+            github_api: studio::GITHUB_API.into(),
             runner_secret: Some("worker".into()),
             dev_login: true,
         };
