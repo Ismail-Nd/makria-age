@@ -137,6 +137,7 @@ async fn agents(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultA
 async fn queue(State(a): State<App>, h: Human, Path(t): Path<Uuid>) -> ResultApi {
     let mut p = tasks::access(&a, h, t, true).await?;
     p.require(perm::AGENT_RUN_OWN)?;
+    agents::unfinished(&mut p, t).await?;
     agents::idle(&mut p, t).await?;
     let (id, g): (Uuid, Uuid) = sqlx::query_as(
         "INSERT INTO
@@ -287,6 +288,17 @@ async fn claim(
         Some(member)
     };
     expire(&a.db).await?;
+    // Another runner can take the same run first. Then there may still be a next one.
+    for _ in 0..5 {
+        match take(&a, owner).await {
+            Err(Error(_, "claim_lost")) => {}
+            result => return result,
+        }
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn take(a: &App, owner: Option<Uuid>) -> ResultApi<Response> {
     let mut tx = a.db.begin().await?;
     // Skipping a busy project would tell a member that their queued task does not exist.
     let skip = if owner.is_some() { "" } else { "SKIP LOCKED" };
@@ -328,7 +340,7 @@ async fn claim(
     .execute(&mut *p.tx)
     .await?;
     if claimed.rows_affected() == 0 {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return Err(Error(StatusCode::CONFLICT, "claim_lost"));
     }
     p.agent = Some((g, r));
     p.emit(
@@ -389,17 +401,30 @@ pub fn watch(db: PgPool) {
 async fn expire(db: &PgPool) -> ResultApi<()> {
     let mut tx = db.begin().await?;
     sqlx::query(
-            "WITH locked AS (SELECT id FROM projects WHERE id IN
-             (SELECT project_id FROM agent_runs WHERE status IN ('running','awaiting_input') AND
-             lease_expires_at<=now()) FOR UPDATE SKIP LOCKED),
-             expired AS (UPDATE agent_runs SET status='failed',failure_reason='time limit reached',ended_at=now(),updated_at=now(),token_hash=NULL
-             WHERE project_id IN (SELECT id FROM locked) AND status IN ('running','awaiting_input')
-             AND lease_expires_at<=now() RETURNING id,project_id)
-             INSERT INTO events(project_id,type,actor_type,entity_type,entity_id,payload)
-             SELECT project_id,$1,'system','run',id,jsonb_build_object('reason','time limit reached') FROM
-             expired",
+        "WITH over AS (
+            SELECT r.id,r.project_id,CASE WHEN r.lease_expires_at<=now() THEN 'time limit reached'
+                WHEN a.status<>'active' THEN 'the agent was paused'
+                ELSE 'the owner may no longer run agents' END reason
+            FROM agent_runs r JOIN agents a ON a.id=r.agent_id JOIN project_members m ON m.id=a.owner_member_id
+            WHERE r.status IN ('running','awaiting_input') AND (r.lease_expires_at<=now()
+                OR a.status<>'active' OR m.status<>'active' OR NOT EXISTS(SELECT FROM member_roles mr
+                JOIN roles o ON o.id=mr.role_id WHERE mr.member_id=m.id AND o.permissions && ARRAY[$2,$3]::text[]))
+        ), locked AS (SELECT id FROM projects WHERE id IN (SELECT project_id FROM over) FOR UPDATE SKIP LOCKED),
+        ended AS (
+            UPDATE agent_runs r SET status='failed',failure_reason=o.reason,ended_at=now(),updated_at=now(),
+                token_hash=NULL
+            FROM over o WHERE r.id=o.id AND r.project_id IN (SELECT id FROM locked)
+                AND r.status IN ('running','awaiting_input')
+            RETURNING r.id,r.project_id,r.failure_reason
         )
-        .bind(ev::AGENT_RUN_FAILED).execute(&mut *tx).await?;
+        INSERT INTO events(project_id,type,actor_type,entity_type,entity_id,payload)
+        SELECT project_id,$1,'system','run',id,jsonb_build_object('reason',failure_reason) FROM ended",
+    )
+    .bind(ev::AGENT_RUN_FAILED)
+    .bind(perm::AGENT_RUN_OWN)
+    .bind(perm::PROJECT_ADMIN)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -621,7 +646,21 @@ async fn call(a: &App, headers: &HeaderMap, r: Uuid, name: &str, b: Value) -> Re
         return Err(CONFLICT);
     }
     let result = match name {
-        "search_knowledge" => json!(knowledge::find(&mut run.p, decode(b)?).await?),
+        "search_knowledge" => {
+            let hits = knowledge::find(&mut run.p, decode(b)?).await?;
+            for hit in &hits {
+                let shown = agents::Source {
+                    how: "opened",
+                    kind: "search",
+                    id: hit.artifact_id,
+                    version: hit.version,
+                    title: &hit.title,
+                    note: "Excerpt in search results",
+                };
+                agents::record(&mut run.p, r, shown).await?;
+            }
+            json!(hits)
+        }
         "read_artifact" => {
             let q: Read = decode(b)?;
             let doc = knowledge::read(&mut run.p, q.artifact_id, q.version).await?;

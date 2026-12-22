@@ -936,9 +936,13 @@ async fn run_changes_need_scope_and_an_independent_review() {
         serde_json::from_value(ok(claim).await).unwrap()
     };
     let call = |run: &RunAssignment, path: &str, body: &Value| {
+        let mut body = body.clone();
+        if body["branch"] == "age/run-test" {
+            body["branch"] = json!(format!("age/run-{}", run.run_id));
+        }
         http.post(format!("{api}/{}/{path}", run.run_id))
             .bearer_auth(&run.run_token)
-            .json(body)
+            .json(&body)
     };
     let world = "scenes/world/sea.tscn";
     let good = code_change("studio/harbor", world, 'b', Some(("passed", 0)));
@@ -961,6 +965,9 @@ async fn run_changes_need_scope_and_an_independent_review() {
     status(call(&run, "change", &hidden), 400).await;
     let lying = code_change("studio/harbor", world, 'b', Some(("passed", 1)));
     status(call(&run, "change", &lying), 400).await;
+    let mut borrowed = good.clone();
+    borrowed["branch"] = json!("main");
+    status(call(&run, "change", &borrowed), 400).await;
     let elsewhere = code_change("studio/other", world, 'b', None);
     status(call(&run, "change", &elsewhere), 409).await;
     status(
@@ -1053,6 +1060,38 @@ async fn run_changes_need_scope_and_an_independent_review() {
         409,
     )
     .await;
+    let broken = json!({"head_commit":"e".repeat(40),"note":"a\0b"});
+    status(
+        bob.req("POST", &format!("{failing_path}/reject"))
+            .json(&broken),
+        400,
+    )
+    .await;
+    // Newer decisions never push a waiting change out of the list, which has no output.
+    sqlx::query("ALTER TABLE run_changes DISABLE TRIGGER USER")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH n AS (INSERT INTO agent_runs SELECT (jsonb_populate_record(a,jsonb_build_object('id',
+            gen_random_uuid()))).* FROM agent_runs a,generate_series(1,60) WHERE a.id=$1 RETURNING id)
+         INSERT INTO run_changes SELECT (jsonb_populate_record(c,jsonb_build_object('run_id',n.id,
+            'created_at',now(),'status','rejected','reviewer_member_id',a.owner_member_id,'decided_at',now()))).*
+         FROM n,run_changes c JOIN agent_runs r ON r.id=c.run_id JOIN agents a ON a.id=r.agent_id
+         WHERE c.run_id=$1",
+    )
+    .bind(failing.run_id)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let listed = bob.get(&format!("{p}/changes")).await;
+    assert_eq!(listed.as_array().unwrap().len(), 51);
+    assert_eq!(listed[0]["run_id"], json!(failing.run_id));
+    assert!(!listed.to_string().contains("\"output\""));
+    sqlx::query("ALTER TABLE run_changes ENABLE TRIGGER USER")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let rejected = bob.post(&format!("{failing_path}/reject"), verdict).await;
     assert_eq!(rejected["note"], "Fix the test");
 
@@ -1384,6 +1423,7 @@ async fn personal_agents_stay_with_their_owner() {
         sources,
         [
             ("given", "instructions", 1, ""),
+            ("given", "role", 0, "Build"),
             ("given", "task", 0, "MKR-2"),
             ("given", "dependency", 0, "MKR-1,"),
             ("given", "document", 1, ""),
@@ -1531,6 +1571,65 @@ async fn runs_can_be_cancelled_retried_and_time_out() {
         .await;
     }
     status(retry(bob, &run), 409).await;
+
+    // Two runners with one key each get a task when two are waiting.
+    let (_, first) = team.agent(bob, json!({"handle":"sand"}), "One").await;
+    let (_, second) = team.agent(bob, json!({"handle":"foam"}), "Two").await;
+    for task in [&first, &second] {
+        bob.post(&format!("/tasks/{task}/runs"), json!({})).await;
+    }
+    let (one, two) = tokio::join!(team.take(&key), team.take(&key));
+    assert_ne!(one.run_id, two.run_id);
+
+    // Pausing an agent ends its run and frees the task.
+    let paused = json!({"expected_version":1,"status":"paused"});
+    let sand = bob.get(&format!("/agents/{}", one.agent_id)).await;
+    ok(bob
+        .req("PATCH", &format!("/agents/{}", id(&sand)))
+        .json(&paused))
+    .await;
+    let path = format!("/runs/{}/context", one.run_id);
+    for _ in 0..80 {
+        seen = bob.get(&path).await;
+        if seen["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(seen["failure_reason"], "the agent was paused");
+    assert_eq!(seen["prompt"], json!(one.prompt));
+    let nul = json!({"expected_version":2,"instructions":"a\0"});
+    status(
+        bob.req("PATCH", &format!("/agents/{}", id(&sand)))
+            .json(&nul),
+        400,
+    )
+    .await;
+
+    // Closed work does not run, and closing it withdraws a waiting run.
+    let (_, closing) = team.agent(bob, json!({"handle":"dune"}), "Close").await;
+    let waiting = bob.post(&format!("/tasks/{closing}/runs"), json!({})).await;
+    ok(bob
+        .req("PATCH", &format!("/tasks/{closing}"))
+        .json(&json!({"status":"done","description":"x".repeat(30_000)})))
+    .await;
+    let withdrawn = bob.get(&format!("/runs/{}", id(&waiting))).await;
+    assert_eq!(withdrawn["status"], "cancelled");
+    status(retry(bob, &waiting), 409).await;
+    status(
+        bob.req("POST", &format!("/tasks/{closing}/runs"))
+            .json(&json!({})),
+        409,
+    )
+    .await;
+    status(team.claim(&key), 204).await;
+    ok(bob
+        .req("PATCH", &format!("/tasks/{closing}"))
+        .json(&json!({"status":"ready"})))
+    .await;
+    bob.post(&format!("/tasks/{closing}/runs"), json!({})).await;
+    let long = team.take(&key).await;
+    assert!(long.prompt.chars().count() < 21_000 && long.prompt.contains("ends here"));
 
     // A task handed to someone else no longer runs with this agent.
     let (_, other) = team.agent(bob, json!({"handle":"kelp"}), "Plan kelp").await;

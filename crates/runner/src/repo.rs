@@ -4,7 +4,7 @@ use crate::{
     config::{Check, Local, Repository},
     ended, find, normalize, redact, revoked,
     sandbox::{self, HOME, Sandbox},
-    scrub,
+    scrub, stopped,
     workspace::{State, Workspace},
 };
 use contracts::{
@@ -21,7 +21,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    signal::unix::{SignalKind, signal},
     time::{sleep, timeout},
 };
 
@@ -35,10 +34,6 @@ pub async fn execute(run: &mut Run<'_>, local: &Local, budget: Duration) -> Resu
     let id = run.job.run_id;
     let state = State::open(&local.state_dir()?)?;
     state.recover().await?;
-    let (mut term, mut int) = (
-        signal(SignalKind::terminate())?,
-        signal(SignalKind::interrupt())?,
-    );
     let budget = local
         .max_run_seconds
         .map_or(budget, |s| budget.min(Duration::from_secs(s)));
@@ -48,8 +43,7 @@ pub async fn execute(run: &mut Run<'_>, local: &Local, budget: Duration) -> Resu
         r = work(run, &state, local) => r,
         _ = revoked => Err(REVOKED.into()),
         _ = sleep(budget) => Err("run timed out".into()),
-        _ = term.recv() => Err("the runner was stopped".into()),
-        _ = int.recv() => Err("the runner was stopped".into()),
+        _ = stopped() => Err("the runner was stopped".into()),
     };
     let result = result.map_err(ended);
     let reason = result.as_ref().err().map(|e| e.to_string());
@@ -425,16 +419,20 @@ async fn verify(check: &Check, work: &Workspace, read_only: &[PathBuf]) -> Resul
         }
     };
     sandbox::gone(&work.run_dir).await?;
-    out.extend(err);
-    let mut output = String::from_utf8_lossy(&out).replace('\0', "");
-    if output.lines().any(looks_secret) {
-        output = "[output withheld: it appears to contain a credential]".into();
-    }
-    while output.len() > MAX_CHECK_OUTPUT {
-        output = output
-            .chars()
-            .skip(output.len() - MAX_CHECK_OUTPUT)
-            .collect();
+    let clean = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\0', "");
+    let (out, err) = (clean(&out), clean(&err));
+    let mut output = match work.masked.len() {
+        0 => String::new(),
+        n => format!("[{n} credential-like files of this commit were empty during the check]\n"),
+    };
+    if out.lines().chain(err.lines()).any(looks_secret) {
+        output += "[output withheld: it appears to contain a credential]";
+    } else {
+        // Each stream keeps its end, and at least half of the space if it needs that much.
+        let space = MAX_CHECK_OUTPUT - output.len();
+        output += last(&out, space - err.len().min(space / 2));
+        let space = MAX_CHECK_OUTPUT - output.len();
+        output += last(&err, space);
     }
     Ok(CheckResult {
         name: check.name.clone(),
@@ -443,6 +441,14 @@ async fn verify(check: &Check, work: &Workspace, read_only: &[PathBuf]) -> Resul
         duration_ms: start.elapsed().as_millis() as u64,
         output,
     })
+}
+
+fn last(text: &str, bytes: usize) -> &str {
+    let mut at = text.len().saturating_sub(bytes);
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    &text[at..]
 }
 
 /// Read everything but keep only the end, where test runners print their verdict.

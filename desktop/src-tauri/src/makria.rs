@@ -325,6 +325,7 @@ pub(crate) fn request(method: String, path: String, body: Value) -> Result<Value
             let body: Value = serde_json::from_reader(r.into_reader()).unwrap_or_default();
             return Err(match body["error"]["code"].as_str() {
                 Some("task_already_running") => "This task already has a run in progress.",
+                Some("task_closed") => "This task is closed. Reopen it to run it again.",
                 Some("attempt_limit") => "This run was retried the maximum number of times.",
                 _ => "This change conflicts with project data. Refresh and try again.",
             }

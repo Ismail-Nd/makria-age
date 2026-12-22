@@ -21,6 +21,7 @@ export type RunContext = {
   started_at: string | null;
   ended_at: string | null;
   deadline: string | null;
+  prompt: string | null;
   sources: {
     how: string;
     kind: string;
@@ -100,7 +101,7 @@ export function AgentFields({ agent }: { agent?: AgentConfig }) {
           />
         </label>
         <label className="mk-field">
-          Turn limit
+          Turn limit (Claude Code)
           <input
             className="age-field"
             type="number"
@@ -156,7 +157,9 @@ function toolLabel(name: string) {
 function kindLabel(kind: string) {
   return kind === "attempt"
     ? "Earlier attempt"
-    : kind[0].toUpperCase() + kind.slice(1);
+    : kind === "search"
+      ? "Found by searching"
+      : kind[0].toUpperCase() + kind.slice(1);
 }
 
 /** What the agent was given, what it opened, and what it was refused. */
@@ -209,6 +212,12 @@ export function RunContextView({ context }: { context: RunContext }) {
           .join(" · ")}
       </p>
       {list("given", "Given to the agent")}
+      {context.prompt && (
+        <details>
+          <summary>Exact task text</summary>
+          <pre>{context.prompt}</pre>
+        </details>
+      )}
       {list("opened", "Opened by the agent")}
       {!!context.denials.length && (
         <>

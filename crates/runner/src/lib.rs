@@ -5,6 +5,7 @@ use mcp::Secret;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeSet, HashMap},
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -13,7 +14,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -175,7 +176,24 @@ impl Run<'_> {
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let mut outcome = Outcome::default();
         let mut turns = 0;
-        while let Some(line) = lines.next_line().await? {
+        let mut exit = None;
+        loop {
+            let line = if exit.is_none() {
+                tokio::select! {
+                    line = lines.next_line() => line?,
+                    status = child.wait() => {
+                        exit = Some(status?);
+                        continue;
+                    }
+                }
+            } else {
+                // A helper can hold the output open after the harness itself has finished.
+                match timeout(Duration::from_secs(2), lines.next_line()).await {
+                    Ok(line) => line?,
+                    Err(_) => break,
+                }
+            };
+            let Some(line) = line else { break };
             let v: Value = serde_json::from_str(&line)?;
             let events = match kind {
                 HarnessKind::Codex => {
@@ -205,7 +223,11 @@ impl Run<'_> {
                 self.event(scrub(event, &secrets)).await?;
             }
         }
-        let summary = outcome.finish(child.wait().await?.success())?;
+        let status = match exit {
+            Some(status) => status,
+            None => child.wait().await?,
+        };
+        let summary = outcome.finish(status.success())?;
         Ok(redact(&summary, &secrets))
     }
 }
@@ -306,8 +328,13 @@ impl Drop for Group {
 #[derive(Default)]
 struct Outcome {
     completed: bool,
-    failed_tool: bool,
+    /// Tools whose latest call failed, so a final answer cannot hide it.
+    failed: BTreeSet<String>,
+    /// Tool names by call, because Claude Code reports results without them.
+    calls: HashMap<String, String>,
     summary: String,
+    /// Claude Code repeats one message for each of its blocks.
+    message: Option<String>,
 }
 impl Outcome {
     fn record(&mut self, event: &RunEvent, raw: &Value) {
@@ -315,7 +342,25 @@ impl Outcome {
             RunEvent::AssistantText { text } if raw["item"]["phase"] != "commentary" => {
                 self.summary.clone_from(text)
             }
-            RunEvent::ToolResult { is_error: true, .. } => self.failed_tool = true,
+            RunEvent::ToolCall {
+                id: Some(id), name, ..
+            } => {
+                self.calls.insert(id.clone(), name.clone());
+            }
+            RunEvent::ToolResult {
+                id,
+                is_error,
+                summary,
+            } => {
+                let called = id.as_ref().and_then(|id| self.calls.get(id));
+                let tool = called.unwrap_or(summary);
+                let tool = tool.rsplit("__").next().unwrap_or(tool).to_owned();
+                if *is_error {
+                    self.failed.insert(tool);
+                } else {
+                    self.failed.remove(&tool);
+                }
+            }
             _ => {}
         }
     }
@@ -323,8 +368,10 @@ impl Outcome {
         if !exited_ok || !self.completed || self.summary.trim().is_empty() {
             return Err("the harness exited without a complete response".into());
         }
-        if self.failed_tool {
-            return Err("Makria tool call failed".into());
+        if !self.failed.is_empty() {
+            let tools: Vec<_> = self.failed.into_iter().collect();
+            let reason = format!("Makria tool call failed: {}", tools.join(", "));
+            return Err(reason.trim_end_matches([':', ' ']).into());
         }
         Ok(self.summary)
     }
@@ -343,7 +390,7 @@ fn revoked(run: &Run<'_>) -> impl Future<Output = ()> + use<> {
                 continue;
             };
             if let Ok(response) = request.send().await
-                && response.status() == StatusCode::UNAUTHORIZED
+                && refused(response.status())
             {
                 return;
             }
@@ -375,7 +422,13 @@ fn claude(v: &Value, outcome: &mut Outcome, turns: &mut u32) -> Result<Vec<RunEv
             }
             return Ok(vec![]);
         }
-        "assistant" => *turns += 1,
+        "assistant" => {
+            let message = text(&v["message"]["id"]);
+            if message.is_none() || message != outcome.message {
+                *turns += 1;
+            }
+            outcome.message = message;
+        }
         "user" => {}
         _ => return Ok(vec![]),
     }
@@ -422,7 +475,7 @@ fn scrub(event: RunEvent, secrets: &[String]) -> RunEvent {
 /// A report can notice the end of a run before the poll does.
 fn ended(e: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     let status = e.downcast_ref::<reqwest::Error>().and_then(|e| e.status());
-    if status == Some(StatusCode::UNAUTHORIZED) {
+    if status.is_some_and(refused) {
         REVOKED.into()
     } else {
         e
@@ -477,17 +530,31 @@ fn normalize(v: &Value, token: &Secret) -> Option<RunEvent> {
     }
 }
 
-/// The harness has its own process group, so the terminal's Ctrl-C does not reach it.
+/// The harness has its own process group, so Ctrl-C or closing the terminal does not reach it.
 async fn stopped() {
     #[cfg(unix)]
-    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
     {
-        tokio::select! {
-            _ = term.recv() => return,
-            _ = tokio::signal::ctrl_c() => return,
+        use tokio::signal::unix::{SignalKind, signal};
+        if let (Ok(mut term), Ok(mut hangup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) {
+            tokio::select! {
+                _ = term.recv() => return,
+                _ = hangup.recv() => return,
+                _ = tokio::signal::ctrl_c() => return,
+            }
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+/// The Studio answers with one of these once a run, its agent or its owner is out.
+fn refused(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+    )
 }
 
 /// `owner` selects one member's queue for a shared secret. A personal key already does.
@@ -625,6 +692,39 @@ mod tests {
             }
             assert!(outcome.finish(true).is_err());
         }
+    }
+    #[test]
+    fn a_repeated_call_that_works_clears_its_failure() {
+        let run = |last_fails: bool| {
+            let (mut outcome, mut turns) = (Outcome::default(), 0);
+            let call = |id: &str| {
+                json!({"type":"assistant","message":{"id":"m1","content":[
+                {"type":"tool_use","id":id,"name":"mcp__makria__propose_artifact_version"}]}})
+            };
+            let result = |id: &str, bad: bool| {
+                json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":id,"is_error":bad}]}})
+            };
+            for v in [
+                call("a"),
+                result("a", true),
+                call("b"),
+                result("b", last_fails),
+                json!({"type":"result","subtype":"success","is_error":false,"result":"Done"}),
+            ] {
+                for event in claude(&v, &mut outcome, &mut turns).unwrap() {
+                    outcome.record(&event, &v);
+                }
+            }
+            // Both blocks belong to one message.
+            assert_eq!(turns, 1);
+            outcome.finish(true).map_err(|e| e.to_string())
+        };
+        assert_eq!(run(false), Ok("Done".into()));
+        assert_eq!(
+            run(true),
+            Err("Makria tool call failed: propose_artifact_version".into())
+        );
     }
     #[test]
     fn commentary_alone_is_not_a_deliverable() {

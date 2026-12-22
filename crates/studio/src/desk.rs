@@ -33,6 +33,7 @@ pub async fn snapshot(State(app): State<App>, h: Human, Path(id): Path<Uuid>) ->
             FROM events WHERE project_id=$1 ORDER BY id DESC LIMIT 60))")
         .bind(id).fetch_one(&mut *p.tx).await?;
     data["changes"] = json!(changes::recent(&mut p).await?);
+    data["studio_url"] = json!(app.config.studio_url);
     data["member"] = json!(p.member);
     data["permissions"] = json!(p.permissions);
     Ok(Json(data))

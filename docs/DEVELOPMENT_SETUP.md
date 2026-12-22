@@ -69,7 +69,7 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | GET, PATCH | `/agents/{id}` | Owner edits with `expected_version` and any of `instructions`, `tools`, `harness_preference`, `artifact_types_writable`, `limits`, `status`. Administrators can read |
 | POST, DELETE | `/tasks/{id}/documents` | POST `{"artifact_id":"…"}` or DELETE with `/{artifact_id}` appended |
 | POST | `/tasks/{id}/runs`, `/runs/{id}/retry` | Owner queues the assigned agent, or repeats a failed or cancelled run |
-| GET | `/runs/{id}/context` | What the agent was given, opened and refused |
+| GET | `/runs/{id}/context` | What the agent was given, opened, found and refused |
 | POST, DELETE | `/projects/{p}/runner-key` | Create or remove your own runner key. The key is returned once |
 | GET | `/runs/{id}`, `/runs/{id}/events` | Status and normalized timeline. Owner can POST `{"answer":"…"}` to `/runs/{id}/answer` |
 
@@ -104,7 +104,7 @@ Use a trusted local development machine. Build both executables with `cargo buil
 
 The opt-in command `python3 scripts/check-runner.py` uses a local dev login, creates a new Review lab project, runs Codex once and checks the timeline and unapproved proposal. It leaves the project visible under the alias `makria-test`. Normal Cargo tests never invoke a model.
 
-This adapter supports knowledge search, artifact reading and proposing versions. It rejects repository work. Messages, asking the owner, continuous polling, fallback and automatic retries remain separate work. A successful run submits the response for review. A proposal is a separate record created only if the tool succeeds.
+This adapter supports knowledge search, artifact reading and proposing versions. Repository work runs in an isolated worktree on Linux, see [runner setup](validation/E1.md#set-up-a-runner). Messages, asking the owner, continuous polling, fallback and automatic retries remain separate work. A successful run submits the response for review. A proposal is a separate record created only if the tool succeeds.
 
 ## Second device
 

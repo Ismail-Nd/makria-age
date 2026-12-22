@@ -495,7 +495,9 @@ it("saves agent settings against the version that was opened", async () => {
 });
 
 it("retries a failed run once and never offers a paused agent", async () => {
-  const requests = await openDesk("Team & agents");
+  const requests = await openDesk("Team & agents", undefined, [
+    { ...task, assignee_member_id: null, assignee_agent_id: "bot" } as never,
+  ]);
   const history = [
     ...document.querySelectorAll<HTMLButtonElement>(
       '[aria-label="Run history: Lookout @builder"]',

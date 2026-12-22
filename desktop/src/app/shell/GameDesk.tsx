@@ -88,6 +88,7 @@ type Run = {
 type Desk = {
   game_repo?: string | null;
   member: string;
+  studio_url: string;
   permissions: string[];
   members: Person[];
   roles: { id: string; name: string }[];
@@ -295,6 +296,16 @@ function TeamWorkspace({
   const reviews = pending.length + changes.length;
   const open =
     desk?.tasks.filter((t) => !["done", "cancelled"].includes(t.status)) ?? [];
+  const runnerCommand = `target/debug/makria-runner --studio-url ${desk?.studio_url}`;
+  const canRetry = (run: Run) => {
+    const agent = desk?.agents.find((a) => a.handle === run.agent);
+    const task = desk?.tasks.find((t) => t.id === run.task);
+    return (
+      agent?.status === "active" &&
+      task?.assignee_agent_id === agent.id &&
+      !["done", "cancelled"].includes(task.status)
+    );
+  };
   const can = (right: string) =>
     desk?.permissions.some(
       (p) =>
@@ -1187,9 +1198,7 @@ function TeamWorkspace({
                       member={desk.member}
                       canReview={!!can("pr.merge")}
                       busy={busy}
-                      loadDiff={async (run) =>
-                        (await api<{ diff: string }>(`runs/${run}/change`)).diff
-                      }
+                      loadChange={(run) => api(`runs/${run}/change`)}
                       onDecide={(change, decision) =>
                         void mutate(
                           `runs/${change.run_id}/change/${decision}`,
@@ -1421,9 +1430,8 @@ function TeamWorkspace({
                     this and paste the key when it waits for input.
                   </p>
                   <pre>
-                    {
-                      "read -rs AGE_RUNNER_KEY && export AGE_RUNNER_KEY\ntarget/debug/makria-runner"
-                    }
+                    {"read -rs AGE_RUNNER_KEY && export AGE_RUNNER_KEY\n" +
+                      runnerCommand}
                   </pre>
                 </>
               ) : (
@@ -1660,7 +1668,7 @@ function TeamWorkspace({
                 {run.owner === desk?.member && run.status === "queued" && (
                   <>
                     <p>Run your oldest queued task in a configured terminal.</p>
-                    <pre>target/debug/makria-runner</pre>
+                    <pre>{runnerCommand}</pre>
                   </>
                 )}
                 {run.status === "awaiting_input" &&
@@ -1688,6 +1696,7 @@ function TeamWorkspace({
                 ["failed", "cancelled"].includes(run.status) &&
                 !run.retried &&
                 run.owner === desk?.member &&
+                canRetry(run) &&
                 can("agent.run.own") && (
                   <button
                     className="age-button"

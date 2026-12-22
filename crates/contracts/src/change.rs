@@ -103,6 +103,7 @@ impl ChangeSubmission {
         }
         for check in &self.checks {
             if check.name.trim().is_empty()
+                || check.name.contains(char::is_control)
                 || check.name.len() > 100
                 || check.output.len() > MAX_CHECK_OUTPUT
                 || check.output.contains('\0')
@@ -171,13 +172,26 @@ fn well_formed(path: &str) -> bool {
             !matches!(part, "" | "." | "..")
                 && !part.ends_with(['.', ' '])
                 && !part.starts_with(' ')
+                && !reserved(part)
         })
-        // Backslash, colon and quote are separators or need quoting on some systems.
+        // Some systems cannot store these, or give them a meaning.
         // Invisible characters let two paths look alike.
         && !path.chars().any(|c| {
             c.is_control()
-                || matches!(c, '\\' | ':' | '"' | '\u{ad}' | '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+                || matches!(c, '\\' | ':' | '"' | '*' | '?' | '<' | '>' | '|' | '\u{ad}' | '\u{115f}'
+                    | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}')
+        })
+}
+
+/// Device names that Windows does not allow, with or without an extension.
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
         })
 }
 
@@ -199,25 +213,23 @@ pub fn is_secret_path(path: &str) -> bool {
                 | ".kube"
                 | ".docker"
                 | "auth.json"
-                | "token"
-                | "tokens"
                 | "token.txt"
                 | "tokens.txt"
                 | "token.json"
-                | "tokens.json"
+                | ".secrets"
                 | "export_credentials.cfg"
         ) || name == ".env"
             || name.starts_with(".env.")
             || name.ends_with(".env")
-            || [
-                "credentials",
-                ".credentials",
-                "secrets",
-                ".secrets",
-                "secret",
-            ]
-            .iter()
-            .any(|s| {
+            // Games have secret rooms and gold tokens. Only configuration formats count.
+            || matches!(
+                name.split_once('.'),
+                Some((
+                    "secret" | "secrets",
+                    "json" | "yaml" | "yml" | "toml" | "env" | "ini" | "cfg" | "txt"
+                ))
+            )
+            || ["credentials", ".credentials"].iter().any(|s| {
                 name.strip_prefix(s)
                     .is_some_and(|r| r.is_empty() || r.starts_with('.'))
             })
@@ -273,29 +285,20 @@ fn is_protected_path(path: &str) -> bool {
 /// `*` and `?` stay inside one path segment. A whole `**` segment spans any number.
 /// Everything else is literal and case-sensitive, so `dir` does not include `dir/file`.
 pub fn glob(pattern: &str, path: &str) -> bool {
-    fn segments(pattern: &[&str], path: &[&str]) -> bool {
-        match pattern {
-            [] => path.is_empty(),
-            ["**", rest @ ..] => {
-                // A trailing `**` needs at least one file below the directory.
-                if rest.is_empty() {
-                    return !path.is_empty();
-                }
-                (0..=path.len()).any(|n| segments(rest, &path[n..]))
-            }
-            [first, rest @ ..] => path
-                .split_first()
-                .is_some_and(|(name, tail)| segment(first, name) && segments(rest, tail)),
-        }
-    }
-    fn segment(pattern: &str, name: &str) -> bool {
-        let (p, s): (Vec<_>, Vec<_>) = (pattern.chars().collect(), name.chars().collect());
+    /// Match with one kind of item that stands for any number of others. Returning only to
+    /// the last one is enough and keeps the time quadratic.
+    fn matches<P, S>(
+        p: &[P],
+        s: &[S],
+        any: impl Fn(&P) -> bool,
+        one: impl Fn(&P, &S) -> bool,
+    ) -> bool {
         let (mut i, mut j, mut star) = (0, 0, None);
         while j < s.len() {
-            if i < p.len() && p[i] == '*' {
+            if i < p.len() && any(&p[i]) {
                 star = Some((i, j));
                 i += 1;
-            } else if i < p.len() && (p[i] == '?' || p[i] == s[j]) {
+            } else if i < p.len() && one(&p[i], &s[j]) {
                 i += 1;
                 j += 1;
             } else if let Some((at, from)) = star {
@@ -306,15 +309,19 @@ pub fn glob(pattern: &str, path: &str) -> bool {
                 return false;
             }
         }
-        p[i..].iter().all(|c| *c == '*')
+        p[i..].iter().all(any)
     }
-    // Collapse repeated `**` so a hostile pattern cannot backtrack for long.
+    let segment = |pattern: &&str, name: &&str| {
+        let (p, s): (Vec<_>, Vec<_>) = (pattern.chars().collect(), name.chars().collect());
+        matches(&p, &s, |p| *p == '*', |p, s| *p == '?' || p == s)
+    };
     let mut parts: Vec<_> = pattern.split('/').collect();
-    parts.dedup_by(|a, b| *a == "**" && *b == "**");
-    if parts.iter().filter(|p| **p == "**").count() > 4 {
-        return false;
+    // A trailing `**` needs at least one file below the directory.
+    if parts.last() == Some(&"**") {
+        parts.push("*");
     }
-    segments(&parts, &path.split('/').collect::<Vec<_>>())
+    let path: Vec<_> = path.split('/').collect();
+    matches(&parts, &path, |p| *p == "**", segment)
 }
 
 /// Recognize common credential formats. This is a safety net, not a complete scanner.
@@ -392,11 +399,22 @@ mod tests {
             ("a/**/b", "a/b", true),
             ("a/**/b", "a/x/y/b", true),
             ("a*b*c", "aXbXbc", true),
+            ("**", "a", true),
+            ("**/x/**/y", "a/x/b/x/c/y", true),
+            ("**/x/**/y", "a/x/b/x/c", false),
             ("{a,b}/**", "a/x", false),
             ("", "a", false),
         ] {
             assert_eq!(glob(pattern, path), expected, "{pattern} {path}");
         }
+    }
+
+    #[test]
+    fn hostile_patterns_finish_quickly() {
+        let start = std::time::Instant::now();
+        let path = vec!["x"; 512].join("/");
+        assert!(!glob("**/x/**/x/**/x/**/x/**/y", &path));
+        assert!(start.elapsed().as_secs() < 2);
     }
 
     #[test]
@@ -432,6 +450,12 @@ mod tests {
             "a/.ssh/config",
             "credentials.json",
             "secrets.yaml",
+            "config/secret.json",
+            "aux.gd",
+            "a/COM1",
+            "a*b",
+            "a?b",
+            "a\u{3164}",
             ".claude/settings.json",
         ] {
             assert!(check_path(path, &all).is_err(), "{path:?}");
@@ -441,6 +465,11 @@ mod tests {
             "a/environment.tscn",
             "a/keys.gd",
             "a/.gitkeep",
+            "assets/tokens/gold.png",
+            "design/tokens.json",
+            "levels/secret/room.tscn",
+            "ui/secret.gd",
+            "console.gd",
             "ü/λ.md",
         ] {
             assert_eq!(check_path(path, &all), Ok(()), "{path:?}");

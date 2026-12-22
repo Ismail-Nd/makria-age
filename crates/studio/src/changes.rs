@@ -28,7 +28,12 @@ pub async fn submit(
     }
     p.require(perm::PROJECT_ADMIN)?;
     authorize(&role, perm::PROJECT_ADMIN)?;
-    if let Err(reason) = b.validate(&paths) {
+    let named = if b.branch == format!("age/run-{r}") {
+        Ok(())
+    } else {
+        Err("the branch does not belong to this run".to_owned())
+    };
+    if let Err(reason) = named.and_then(|()| b.validate(&paths)) {
         tracing::warn!(run=%r,%reason,"Rejected run change");
         return Err(Error(StatusCode::BAD_REQUEST, "change_rejected"));
     }
@@ -93,10 +98,16 @@ const SUMMARY: &str = "SELECT to_jsonb(c)-'digest'-'diff'-'project_id'||jsonb_bu
 
 pub async fn recent(p: &mut Project) -> ResultApi<Vec<Value>> {
     Ok(
-        sqlx::query_scalar(&format!("{SUMMARY} ORDER BY c.created_at DESC LIMIT 50"))
-            .bind(p.id)
-            .fetch_all(&mut *p.tx)
-            .await?,
+        // Everything that still needs a decision, then the latest decisions.
+        sqlx::query_scalar(&format!(
+            "SELECT v||jsonb_build_object('checks',(SELECT coalesce(jsonb_agg(k-'output'),'[]')
+                 FROM jsonb_array_elements(v->'checks') k)) FROM ({SUMMARY} AND (c.status='pending' OR
+                 c.run_id IN (SELECT run_id FROM run_changes WHERE project_id=$1 AND status<>'pending'
+                 ORDER BY created_at DESC LIMIT 50)) ORDER BY c.status='pending' DESC,c.created_at DESC) s(v)"
+        ))
+        .bind(p.id)
+        .fetch_all(&mut *p.tx)
+        .await?,
     )
 }
 
@@ -168,7 +179,10 @@ async fn decide(
         "reject" => ("rejected", ev::REVIEW_REJECTED),
         _ => return Err(MISSING),
     };
-    if b.note.as_ref().is_some_and(|n| n.len() > 4000) {
+    if b.note
+        .as_ref()
+        .is_some_and(|n| n.len() > 4000 || n.contains('\0'))
+    {
         return Err(INVALID);
     }
     if row.get::<&str, _>("status") != "pending" {
