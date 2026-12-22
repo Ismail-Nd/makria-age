@@ -29,9 +29,23 @@ enum Work {
     Recover,
     /// Delete the worktree and branch of one run
     Discard { run: Uuid },
+    /// Push your agents' approved changes and open their pull requests
+    Publish {
+        /// One change. All that wait for you when omitted
+        run: Option<Uuid>,
+    },
+    /// Compare a published change with its review, read its checks and merge it
+    Integrate { run: Uuid },
 }
 #[cfg(target_os = "linux")]
-async fn manage(command: Work, local: &Local) -> Result<(), Box<dyn std::error::Error>> {
+async fn manage(
+    command: Work,
+    studio_url: &str,
+    local: &Local,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if matches!(command, Work::Publish { .. } | Work::Integrate { .. }) {
+        return deliver(command, studio_url, local).await;
+    }
     let state = runner::workspace::State::open(&local.state_dir()?)?;
     match command {
         Work::List => {
@@ -41,11 +55,63 @@ async fn manage(command: Work, local: &Local) -> Result<(), Box<dyn std::error::
         }
         Work::Recover => state.recover().await?,
         Work::Discard { run } => state.discard(run).await?,
+        Work::Publish { .. } | Work::Integrate { .. } => unreachable!(),
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+async fn deliver(
+    command: Work,
+    studio_url: &str,
+    local: &Local,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use runner::integrate::{Studio, integrate, publish};
+    let key = std::env::var("AGE_RUNNER_KEY")
+        .map_err(|_| "set AGE_RUNNER_KEY to the key from Team & agents")?;
+    let key = Secret::new(key.trim());
+    let (origin, http) = runner::connect(studio_url)?;
+    let studio = Studio {
+        http,
+        origin: origin.into(),
+        key: &key,
+    };
+    match command {
+        Work::Integrate { run } => {
+            let commit = integrate(&studio, local, run).await?;
+            println!("Merged as {commit}");
+        }
+        Work::Publish { run } => {
+            let runs = match run {
+                Some(run) => vec![run],
+                None => {
+                    let waiting = studio.waiting().await?;
+                    let mine = waiting.into_iter().filter(|c| c.step == "publish");
+                    mine.map(|c| c.run_id).collect()
+                }
+            };
+            if runs.is_empty() {
+                println!("No approved change waits for you");
+            }
+            let mut failed = false;
+            for run in runs {
+                match publish(&studio, local, run).await {
+                    Ok(number) => println!("Run {run}: pull request {number}"),
+                    Err(e) => {
+                        failed = true;
+                        eprintln!("Run {run}: {e}");
+                    }
+                }
+            }
+            if failed {
+                return Err("some changes were not published".into());
+            }
+        }
+        _ => unreachable!(),
     }
     Ok(())
 }
 #[cfg(not(target_os = "linux"))]
-async fn manage(_: Work, _: &Local) -> Result<(), Box<dyn std::error::Error>> {
+async fn manage(_: Work, _: &str, _: &Local) -> Result<(), Box<dyn std::error::Error>> {
     Err("repository work requires Linux".into())
 }
 #[tokio::main]
@@ -53,7 +119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let local = Local::load(args.config.as_deref())?;
     if let Some(command) = args.command {
-        return manage(command, &local).await;
+        return manage(command, &args.studio_url, &local).await;
     }
     let (key, owner) = match std::env::var("AGE_RUNNER_KEY") {
         Ok(key) => (key, None),

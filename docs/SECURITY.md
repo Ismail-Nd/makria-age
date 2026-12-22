@@ -58,6 +58,12 @@ Repository runs require Linux and bubblewrap and refuse to start otherwise. The 
 
 A runner key claims only its member's runs. Studio stores its hash, and creating a new key replaces the old one. The key appears once in the desktop because its owner has to copy it. Anyone who holds it receives that member's queued tasks, including the attached documents and the agent's instructions. Instructions are visible to the agent's owner and to administrators. Studio enforces the tool list of the version a run started with and records refused calls. The exact task text of a run is stored and visible to project members. Replacing a key stops new claims, not a run that already started: cancel that run.
 
+## Integrating changes
+
+Studio holds no GitHub credentials. `makria-runner publish` and `integrate` use the member's own `gh` sign-in, and only for repositories that member's local file allows. The runner never reads the token. Studio refuses the shared runner secret for these steps, and nobody integrates a change of their own agent. The integrator's computer fetches the pull request and compares the commit, its parent and its diff with what was reviewed. Studio trusts that computer's report about checks and the merge. Protect the target branch on GitHub too: require a pull request, a review and passing checks. See [E2 evidence](validation/E2.md).
+
+Repository runs reach the project tools through a socket. The run token stays outside the sandbox, but anything inside it can call the tools its agent is allowed to use. Calls that contain an exact copy of the harness sign-in are refused.
+
 ## Coordination between agents
 
 Messages, requests and comments reach other agents as text in which every line is marked as data. That lowers the risk of one agent steering another, but does not remove it. Limits do not depend on the model: agents cannot accept requests, finish tasks, approve documents or start runs, and Studio stops their messages after 10 without a person. Everything written in a task's thread is visible to the whole project.

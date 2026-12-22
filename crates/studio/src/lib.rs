@@ -5,6 +5,7 @@ mod coordination;
 mod desk;
 mod events;
 mod gateway;
+mod integrations;
 mod knowledge;
 mod tasks;
 mod team;
@@ -138,7 +139,10 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
                 .merge(agents::routes())
                 .merge(coordination::routes()),
         )
-        .nest("/api/agent/v1", gateway::routes())
+        .nest(
+            "/api/agent/v1",
+            gateway::routes().merge(integrations::routes()),
+        )
         .layer(axum::middleware::from_fn(headers))
         .with_state(app))
 }

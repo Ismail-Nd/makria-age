@@ -62,6 +62,7 @@ const run = (id: string, title: string, status: string) => ({
 const desk = {
   game_repo: "example/ember-hollow",
   member: "m1",
+  studio_url: "http://127.0.0.1:8080",
   permissions: ["project.admin"],
   members: [
     {
@@ -108,6 +109,59 @@ const desk = {
     run("r-1", "Player interaction", "awaiting_input"),
     run("r-2", "Hollow patrol", "running"),
     run("r-3", "Door audio", "failed"),
+  ],
+  changes: [
+    {
+      run_id: "0c5c2f0e-6d0b-4e0e-9f56-2f0a4a6f7a11",
+      title: "Calm water in the harbour",
+      task_key: "T-5",
+      task_id: "T-5",
+      agent: "painter",
+      owner: "m2",
+      status: "approved",
+      run_status: "submitted",
+      branch: "age/run-0c5c2f0e",
+      repo: "example/ember-hollow",
+      head_commit: "b".repeat(40),
+      reviewer: "Sample owner",
+      note: null,
+      files: [],
+      checks: [],
+      integration: {
+        pull_request: 12,
+        passed: false,
+        checked_at: at,
+        merge_commit: null,
+        checks: [
+          { name: "build", result: "failed" },
+          { name: "test", result: "passed" },
+        ],
+      },
+    },
+    {
+      run_id: "7d1f4a52-0f43-4c55-8d5b-0d9a7f1b2c33",
+      title: "Lantern flicker",
+      task_key: "T-6",
+      task_id: "T-6",
+      agent: "builder",
+      owner: "m1",
+      status: "approved",
+      run_status: "submitted",
+      branch: "age/run-7d1f4a52",
+      repo: "example/ember-hollow",
+      head_commit: "c".repeat(40),
+      reviewer: "Sample artist",
+      note: null,
+      files: [],
+      checks: [],
+      integration: {
+        pull_request: 9,
+        passed: true,
+        checked_at: at,
+        merge_commit: "d".repeat(40),
+        checks: [{ name: "build", result: "passed" }],
+      },
+    },
   ],
   requests: [
     {

@@ -75,7 +75,7 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | POST | `/tasks/{id}/runs`, `/runs/{id}/retry` | Owner queues the assigned agent, or repeats a failed or cancelled run |
 | GET | `/runs/{id}/context` | What the agent was given, opened, found and refused |
 | POST, DELETE | `/projects/{p}/runner-key` | Create or remove your own runner key. The key is returned once |
-| GET | `/runs/{id}`, `/runs/{id}/events` | Status and normalized timeline. Owner can POST `{"answer":"…"}` to `/runs/{id}/answer` |
+| GET | `/runs/{id}`, `/runs/{id}/events` | Status and normalized timeline. Owner can POST `{"answer":"…"}`, optionally with the `question` it answers, to `/runs/{id}/answer` |
 
 ## Runner integration
 
@@ -86,6 +86,7 @@ Agent routes are relative to `/api/agent/v1`. A member’s runner key claims onl
 - POST an array of `RunEventRecord` to `/runs/{run_id}/events`. Repeated sequence numbers are ignored.
 - POST to `/runs/{run_id}/tools/{name}`. Use `SearchKnowledge`, `ProposeArtifactVersion`, `AgentMessage` and `AskOwner` for the corresponding snake_case tools. For `read_artifact` send `{"artifact_id":"…","version":1}`. Omitting the version reads the approved head. Search returns an array of `KnowledgeHit`, read and propose return `ArtifactVersionView`, messages return an ID and hop, and owner questions return `awaiting_input`. Poll `GET /runs/{run_id}/answer` for the reply. For proposal, message and question retries, repeat the same `Idempotency-Key` header and payload within the active run.
 - POST `{"success":true,"summary":"…"}` or `{"success":false,"failure_reason":"…"}` to `/runs/{run_id}/complete`. An explicit `status` of `submitted`, `failed` or `cancelled` also works. Successful work awaits human review in `submitted`. A runner cannot mark its own work approved.
+- `GET /changes`, `GET /changes/{run_id}` and POST to its `/published`, `/checks` and `/merged` take an approved change to a merged pull request. They need a personal runner key. Use `makria-runner publish` and `makria-runner integrate`. See [E2](validation/E2.md).
 
 ## Verification
 

@@ -23,6 +23,8 @@ pub struct Sandbox<'a> {
     pub read_only: Vec<PathBuf>,
     /// Harness sign-in files, writable so that the harness can refresh its own login.
     pub credentials: Vec<(PathBuf, String)>,
+    /// Single files, shown read-only at another place.
+    pub files: Vec<(PathBuf, String)>,
     /// Only the harness needs its model service. Checks never get a network.
     pub network: bool,
 }
@@ -88,6 +90,9 @@ impl Sandbox<'_> {
         for (from, to) in &self.credentials {
             cmd.arg("--bind").arg(from).arg(to);
         }
+        for (from, to) in &self.files {
+            cmd.arg("--ro-bind").arg(from).arg(to);
+        }
         // The base is read-only, then each approved directory is opened for writing.
         let whole = self.writable.iter().any(|w| w.as_os_str().is_empty());
         cmd.arg(if whole { "--bind" } else { "--ro-bind" })
@@ -139,6 +144,7 @@ pub async fn probe() -> Result<()> {
         masked: &[],
         read_only: vec![],
         credentials: vec![],
+        files: vec![],
         network: false,
     };
     let status = sandbox

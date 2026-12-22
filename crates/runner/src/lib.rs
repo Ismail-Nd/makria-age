@@ -20,9 +20,13 @@ use uuid::Uuid;
 
 pub mod config;
 #[cfg(target_os = "linux")]
+pub mod integrate;
+#[cfg(target_os = "linux")]
 mod repo;
 #[cfg(target_os = "linux")]
 mod sandbox;
+#[cfg(target_os = "linux")]
+mod tools;
 #[cfg(target_os = "linux")]
 pub mod workspace;
 
@@ -111,11 +115,7 @@ impl Run<'_> {
                 ))
             })
             .ok_or("none of this agent's harnesses is installed on this runner")?;
-        // Offer only what the owner allows. No review action exists here.
-        let tools: Vec<&str> = mcp::tools::TOOL_NAMES
-            .into_iter()
-            .filter(|t| job.tools.iter().any(|allowed| allowed == t))
-            .collect();
+        let tools = offered(job);
         let mcp = env::current_exe()?
             .with_file_name(format!("makria-mcp{}", env::consts::EXE_SUFFIX))
             .canonicalize()?;
@@ -229,6 +229,14 @@ impl Run<'_> {
         let summary = outcome.finish(status.success())?;
         Ok(redact(&summary, &secrets))
     }
+}
+
+/// Offer only what the owner allows. No review action exists here.
+fn offered(job: &RunAssignment) -> Vec<&'static str> {
+    mcp::tools::TOOL_NAMES
+        .into_iter()
+        .filter(|t| job.tools.iter().any(|allowed| allowed == t))
+        .collect()
 }
 
 fn codex_arguments(cmd: &mut Command, mcp: &Path, tools: &[&str], wait: u64) {
@@ -558,13 +566,8 @@ fn refused(status: StatusCode) -> bool {
     )
 }
 
-/// `owner` selects one member's queue for a shared secret. A personal key already does.
-pub async fn run_once(
-    origin: &str,
-    owner: Option<Uuid>,
-    secret: &Secret,
-    local: &config::Local,
-) -> Result<bool> {
+/// Credentials only go to an encrypted Studio or to this computer.
+pub fn connect(origin: &str) -> Result<(&str, Client)> {
     let origin = origin.trim_end_matches('/');
     let parsed = reqwest::Url::parse(origin)?;
     if parsed.origin().ascii_serialization() != origin
@@ -578,6 +581,17 @@ pub async fn run_once(
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()?;
+    Ok((origin, http))
+}
+
+/// `owner` selects one member's queue for a shared secret. A personal key already does.
+pub async fn run_once(
+    origin: &str,
+    owner: Option<Uuid>,
+    secret: &Secret,
+    local: &config::Local,
+) -> Result<bool> {
+    let (origin, http) = connect(origin)?;
     let base = format!("{origin}/api/agent/v1/runs");
     let mut claim = http.post(format!("{base}/claim"));
     if let Some(owner) = owner {

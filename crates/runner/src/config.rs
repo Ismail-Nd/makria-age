@@ -33,7 +33,28 @@ pub struct Repository {
     /// Extra toolchain directories visible inside the sandbox.
     #[serde(default)]
     pub read_only: Vec<PathBuf>,
+    /// Allows `publish` and `integrate` for this repository. Absent means never.
+    pub integrate: Option<Integration>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Integration {
+    /// Where approved changes go, for example `main`.
+    pub branch: String,
+    /// Another address of the same repository, for example for SSH.
+    pub remote: Option<String>,
+    /// Names of the check runs that must exist and pass on GitHub, for example `build`.
+    pub checks: Vec<String>,
+}
+impl Integration {
+    pub fn remote(&self, repo: &str) -> String {
+        self.remote
+            .clone()
+            .unwrap_or_else(|| format!("https://github.com/{repo}.git"))
+    }
+}
+
 fn head() -> String {
     "HEAD".into()
 }
@@ -85,6 +106,18 @@ impl Local {
                 .is_ok_and(|c| path.starts_with(c))
             {
                 return Err("keep the runner configuration outside the game repository".into());
+            }
+            if repo.integrate.as_ref().is_some_and(|i| {
+                let safe = |s: &str| {
+                    !s.is_empty() && !s.starts_with('-') && !s.contains(char::is_whitespace)
+                };
+                !safe(&i.branch)
+                    || i.branch.contains([':', '*', '?', '[', '^', '~', '\\'])
+                    || i.checks.is_empty()
+                    || i.checks.iter().any(|c| c.trim().is_empty())
+                    || i.remote.as_deref().is_some_and(|r| !safe(r))
+            }) {
+                return Err("runner configuration: integrate needs a branch and the names of the required checks".into());
             }
             if repo.checks.len() > contracts::change::MAX_CHECKS
                 || repo.checks.iter().any(|c| {

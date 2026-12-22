@@ -114,3 +114,7 @@ Added agent settings, task documents, a record of what each run received, retrie
 ## 2026-12-22 — D2 coordination
 
 Added dependency requests, blocked tasks, event subscriptions, version checks, task discussions and answers to agent questions. One agent's request was accepted, delivered and picked up by the waiting agent with stand-ins for Codex and Claude Code. No signed-in model was used. See [D2 evidence](validation/D2.md).
+
+## 2026-12-22 — E2 reviewed integration
+
+Added revisions after a rejection, publishing and merging of approved changes, recorded checks, a trace on the Reviews page and project tools for repository runs. One task went from rejection to a merged pull request against a local stand-in for GitHub. GitHub itself was not contacted. See [E2 evidence](validation/E2.md).
