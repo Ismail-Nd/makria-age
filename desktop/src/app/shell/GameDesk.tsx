@@ -36,7 +36,12 @@ import {
 } from "../../shared/ui/icons";
 
 type Project = { id: string; name: string; description: string };
-type Person = { id: string; name: string; roles: string[] };
+type Person = {
+  id: string;
+  name: string;
+  roles: string[];
+  role_ids: string[];
+};
 type Agent = { id: string; handle: string; owner: string };
 type Task = {
   id: string;
@@ -87,6 +92,9 @@ type Desk = {
     at: string;
   }[];
 };
+// Session tokens stay in the Rust bridge. React only learns who signed in.
+type SignIn = { github: boolean; dev: boolean };
+type Account = { id: string; name: string };
 type RecordItem = {
   seq: number;
   event: { kind: string; text?: string; name?: string; summary?: string };
@@ -239,6 +247,9 @@ function TeamWorkspace({
         ? parsed.brief
         : undefined;
   const [user, setUser] = useState(""),
+    [profile, setProfile] = useState(""),
+    [signIn, setSignIn] = useState<SignIn>(),
+    [waiting, setWaiting] = useState(false),
     [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project>(),
     [desk, setDesk] = useState<Desk>();
@@ -250,6 +261,7 @@ function TeamWorkspace({
   const [task, setTask] = useState<Task>(),
     [doc, setDoc] = useState<Doc>(),
     [token, setToken] = useState("");
+  const [person, setPerson] = useState<Person>();
   const [run, setRun] = useState<Run>(),
     [events, setEvents] = useState<RecordItem[]>([]);
   const [lastSync, setLastSync] = useState<Date>();
@@ -279,7 +291,7 @@ function TeamWorkspace({
     member: desk?.member,
     shared: desk?.game_repo,
     admin: !!can("project.admin"),
-    profile: user,
+    profile,
     paused: !!agentBusy || !!modal || !gameActive || !!error,
     cwd,
     select: selectFolder,
@@ -303,6 +315,7 @@ function TeamWorkspace({
     setDesk(undefined);
     setProject(undefined);
     setUser("");
+    setProfile("");
     setProjects([]);
     setModal("");
     setToken("");
@@ -348,6 +361,30 @@ function TeamWorkspace({
     setProjects(list);
     const choice = list.find((p) => p.id === prefer) ?? list[0];
     if (choice) await load(choice, true, destination);
+  }
+  useEffect(() => {
+    if (openDesk && !user && !signIn) void perform(findSignIn);
+  }, [openDesk, user]);
+  async function findSignIn() {
+    setSignIn(await api<SignIn>("sign-in"));
+  }
+  async function enter(account: Account, key: string) {
+    setUser(account.name);
+    setProfile(key);
+    await catalog(undefined, page);
+  }
+  function githubSignIn() {
+    void perform(async () => {
+      setWaiting(true);
+      try {
+        const account = await api<Account>("login/github", {});
+        await enter(account, "github:" + account.id);
+      } catch (e) {
+        if (String(e) !== "Sign-in cancelled.") throw e;
+      } finally {
+        setWaiting(false);
+      }
+    });
   }
   useEffect(() => {
     if (!project || busy || modal) return;
@@ -409,9 +446,7 @@ function TeamWorkspace({
     if (!user)
       return void perform(async () => {
         const alias = values.alias.trim();
-        await api("login", { alias });
-        setUser(alias);
-        await catalog(undefined, page);
+        await enter(await api<Account>("login", { alias }), alias);
       });
     if (modal === "New project" || modal === "Join project")
       return void perform(async () => {
@@ -425,6 +460,15 @@ function TeamWorkspace({
         setModal("");
         await catalog("id" in p ? p.id : p.project_id);
       });
+    if (modal === "Member roles" && person)
+      return void mutate(
+        prefix + "members/" + person.id,
+        {
+          expected: person.role_ids,
+          role_ids: new FormData(e.currentTarget).getAll("role_ids"),
+        },
+        "PATCH",
+      );
     if (modal === "Invite teammate")
       return void perform(async () => {
         const invite = await api<{ token: string }>(prefix + "invitations", {
@@ -700,18 +744,51 @@ function TeamWorkspace({
               <img src="/age.svg" alt="" width="24" />
               <h2 className="mk-title">Connect your team</h2>
             </div>
-            <p>Choose a local profile to work on your team’s games.</p>
-            <label className="mk-field">
-              Profile name
-              <input
-                className="age-field"
-                name="alias"
-                required
-                maxLength={100}
-                placeholder="Your alias"
-                autoFocus
-              />
-            </label>
+            <p>
+              {waiting
+                ? "Finish signing in with GitHub in your browser."
+                : "Sign in to work on your team’s games."}
+            </p>
+            {signIn?.github && (
+              <div className="mk-actions">
+                <button
+                  className="age-button"
+                  data-size="form"
+                  data-variant="primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={githubSignIn}
+                >
+                  {waiting ? "Waiting for GitHub…" : "Sign in with GitHub"}
+                </button>
+                {waiting && (
+                  <button
+                    className="age-button"
+                    data-size="form"
+                    type="button"
+                    onClick={() => void api("logout", {}).catch(fail)}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            )}
+            {signIn?.dev && !waiting && (
+              <label className="mk-field">
+                Profile name
+                <input
+                  className="age-field"
+                  name="alias"
+                  required
+                  maxLength={100}
+                  placeholder="Your alias"
+                  autoFocus
+                />
+              </label>
+            )}
+            {signIn && !signIn.github && !signIn.dev && (
+              <p>This Studio has no sign-in method configured.</p>
+            )}
             {errorBox}
             <div className="mk-actions mk-end">
               <button
@@ -724,19 +801,34 @@ function TeamWorkspace({
                 <Code />
                 Back to agent
               </button>
-              <button
-                className="age-button"
-                data-size="form"
-                data-variant="primary"
-                disabled={busy}
-              >
-                {busy ? "Connecting…" : "Enter studio"}
-                <ChevronRight />
-              </button>
+              {signIn?.dev && !waiting && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  data-variant={signIn.github ? undefined : "primary"}
+                  disabled={busy}
+                >
+                  {busy ? "Connecting…" : "Enter studio"}
+                  <ChevronRight />
+                </button>
+              )}
+              {!signIn && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void perform(findSignIn)}
+                >
+                  {busy ? "Connecting…" : "Try again"}
+                </button>
+              )}
             </div>
-            <small className="age-section-label">
-              Local development profile
-            </small>
+            {signIn?.dev && !waiting && (
+              <small className="age-section-label">
+                Local development profile
+              </small>
+            )}
           </form>
         </section>
       ) : (
@@ -933,8 +1025,21 @@ function TeamWorkspace({
                             <div className="mk-row" key={m.id}>
                               <div className="mk-item">
                                 <strong>{m.name}</strong>
-                                <span>{m.roles.join(", ")}</span>
+                                <span>{m.roles.join(", ") || "No roles"}</span>
                               </div>
+                              {can("project.admin") && (
+                                <button
+                                  className="age-button"
+                                  data-variant="ghost"
+                                  aria-label={"Change roles for " + m.name}
+                                  onClick={() => {
+                                    show("Member roles");
+                                    setPerson(m);
+                                  }}
+                                >
+                                  Roles
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -1202,6 +1307,23 @@ function TeamWorkspace({
                   Instructions
                   <textarea className="age-field" name="instructions" />
                 </label>
+              </>
+            )}
+            {modal === "Member roles" && (
+              <>
+                <p>{person?.name}</p>
+                {desk?.roles.map((r) => (
+                  <label key={r.id}>
+                    <input
+                      className="age-field mk-check"
+                      type="checkbox"
+                      name="role_ids"
+                      value={r.id}
+                      defaultChecked={person?.role_ids.includes(r.id)}
+                    />{" "}
+                    {r.name}
+                  </label>
+                ))}
               </>
             )}
             {modal === "Invite teammate" &&

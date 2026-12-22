@@ -103,7 +103,7 @@ async fn stream(
                     while let Ok(changed)=rx.recv().await{if changed==id{break}}
                 }).await;
             }
-            if h.expires<=chrono::Utc::now().timestamp(){break;}
+            if h.live(&a.db).await.is_err(){break;}
             let Ok(next)=after(&a,h,id,cursor,100).await else{break;};
             batch=next;
         }

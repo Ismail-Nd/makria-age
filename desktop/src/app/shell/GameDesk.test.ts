@@ -46,7 +46,9 @@ it("shares an edited plan only after confirmation and enforces independent revie
     if (command === "inspect_game_repository")
       return { root: "/game", github: "studio/ridge" };
     const { path } = args as { path: string };
-    if (path === "login" || path === "logout") return true;
+    if (path === "sign-in") return { github: false, dev: true };
+    if (path === "login") return { id: "u1", name: "designer" };
+    if (path === "logout") return null;
     if (path === "projects/game/repository") {
       repo = "studio/ridge";
       return { game_repo: repo };
@@ -169,19 +171,33 @@ async function openDesk(
   page: string,
   permissions = ["project.admin"],
   tasks = [task],
+  github?: () => Promise<unknown>,
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const requests = vi.mocked(invoke).mockReset();
   requests.mockImplementation(async (_, args) => {
     const { path } = args as { path: string };
+    if (path === "sign-in") return { github: !!github, dev: !github };
+    if (path === "login") return { id: "u1", name: "Sam" };
+    if (path === "login/github") return github!();
     if (path === "projects") return [{ id: "game", name: "Ridge" }];
     if (path === "projects/game/desk")
       return {
         member: "me",
         permissions,
         tasks,
-        members: [{ id: "me", name: "Sam", roles: ["Designer"] }],
-        roles: [{ id: "role-1", name: "Designer" }],
+        members: [
+          {
+            id: "me",
+            name: "Sam",
+            roles: ["Designer"],
+            role_ids: ["role-1"],
+          },
+        ],
+        roles: [
+          { id: "role-1", name: "Designer" },
+          { id: "role-2", name: "Reviewer" },
+        ],
         agents: [{ id: "bot", handle: "builder", owner: "me" }],
         runs: [],
         activity: [],
@@ -200,6 +216,7 @@ async function openDesk(
   });
   await act(async () => root.render(createElement(TestWorkspace)));
   await clickButton(page);
+  if (github) return requests;
   host.querySelector<HTMLInputElement>('[name="alias"]')!.value = "Sam";
   await clickButton("Enter studio");
   return requests;
@@ -359,4 +376,59 @@ it("keeps busy dialogs open and reports a failed save inside the dialog", async 
   expect(dialog()).toBeNull();
   expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(document.querySelector(".mk-panel")).toBeTruthy();
+});
+
+it("signs in through GitHub, cancels quietly and signs out", async () => {
+  const answers: { ok: (v: unknown) => void; no: (e: string) => void }[] = [];
+  const requests = await openDesk(
+    "Overview",
+    undefined,
+    undefined,
+    () => new Promise((ok, no) => answers.push({ ok, no })),
+  );
+  expect(document.querySelector('[name="alias"]')).toBeNull();
+  await clickButton("Sign in with GitHub");
+  expect(document.body.textContent).toContain("in your browser");
+  await clickButton("Cancel");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "logout",
+    method: "POST",
+    body: {},
+  });
+  await act(async () => answers[0].no("Sign-in cancelled."));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await clickButton("Sign in with GitHub");
+  await act(async () => answers[1].no("Studio refused this sign-in."));
+  expect(document.body.textContent).toContain("Studio refused this sign-in.");
+  await clickButton("Sign in with GitHub");
+  await act(async () => answers[2].ok({ id: "u7", name: "player-7" }));
+  expect(document.querySelector("h1")?.textContent).toBe("Ridge");
+  expect(document.body.textContent).toContain("player-7");
+  await clickButton("Sign out");
+  expect(document.querySelector("h1")).toBeNull();
+  expect(document.body.textContent).not.toContain("player-7");
+});
+
+it("lets an administrator change member roles", async () => {
+  const requests = await openDesk("Team & agents");
+  await clickButton("Change roles for Sam");
+  const boxes = [
+    ...dialog()!.querySelectorAll<HTMLInputElement>('[name="role_ids"]'),
+  ];
+  expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+  await act(async () => boxes[1].click());
+  await clickButton("Save");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "projects/game/members/me",
+    method: "PATCH",
+    body: { expected: ["role-1"], role_ids: ["role-1", "role-2"] },
+  });
+});
+
+it("hides role changes from members who cannot make them", async () => {
+  await openDesk("Team & agents", ["task.create"]);
+  expect(document.querySelector(".mk-panel")!.textContent).toContain("Members");
+  expect(
+    document.querySelector('[aria-label="Change roles for Sam"]'),
+  ).toBeNull();
 });

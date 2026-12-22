@@ -6,6 +6,10 @@ pub fn routes() -> Router<App> {
         .route("/projects/{p}", get(project))
         .route("/projects/{p}/repository", axum::routing::patch(repository))
         .route("/projects/{p}/members", get(members))
+        .route(
+            "/projects/{p}/members/{m}",
+            axum::routing::patch(member_roles),
+        )
         .route("/projects/{p}/roles", get(roles).post(new_role))
         .route(
             "/projects/{p}/roles/{r}",
@@ -208,18 +212,7 @@ async fn edit_role(
              WHERE project_id=$1 AND id=$2 RETURNING to_jsonb(roles)",
         ).bind(id).bind(r).bind(b.name).bind(b.description)
         .bind(b.responsibilities).bind(b.permissions).fetch_one(&mut *p.tx).await?;
-    let admin: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM project_members m JOIN member_roles mr ON mr.member_id=m.id
-             JOIN roles r ON r.id=mr.role_id WHERE m.project_id=$1 AND m.status='active' AND
-             $2=ANY(r.permissions))",
-    )
-    .bind(id)
-    .bind(perm::PROJECT_ADMIN)
-    .fetch_one(&mut *p.tx)
-    .await?;
-    if !admin {
-        return Err(CONFLICT);
-    }
+    keep_admin(&mut p).await?;
     p.emit("role.updated", "role", r, v.clone()).await?;
     p.finish(v).await
 }
@@ -240,10 +233,99 @@ async fn delete_role(
     p.finish(json!({"id":r})).await
 }
 
+async fn keep_admin(p: &mut Project) -> ResultApi<()> {
+    let admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM project_members m JOIN member_roles mr ON mr.member_id=m.id
+             JOIN roles r ON r.id=mr.role_id WHERE m.project_id=$1 AND m.status='active' AND
+             $2=ANY(r.permissions))",
+    )
+    .bind(p.id)
+    .bind(perm::PROJECT_ADMIN)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if !admin {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberRoles {
+    expected: Vec<Uuid>,
+    role_ids: Vec<Uuid>,
+}
+
+async fn member_roles(
+    State(a): State<App>,
+    h: Human,
+    Path((id, m)): Path<(Uuid, Uuid)>,
+    Json(b): Json<MemberRoles>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    let (members, roles): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM project_members WHERE project_id=$1 AND id=$2 AND
+             status='active'),(SELECT count(*) FROM roles WHERE project_id=$1 AND id=ANY($3))",
+    )
+    .bind(id)
+    .bind(m)
+    .bind(&b.role_ids)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    // Unknown and repeated roles are refused. Another project's role looks unknown.
+    if members != 1 || roles != b.role_ids.len() as i64 {
+        return Err(MISSING);
+    }
+    let mut held: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM member_roles WHERE project_id=$1 AND member_id=$2 RETURNING role_id",
+    )
+    .bind(id)
+    .bind(m)
+    .fetch_all(&mut *p.tx)
+    .await?;
+    let mut expected = b.expected;
+    held.sort();
+    expected.sort();
+    if held != expected {
+        return Err(CONFLICT);
+    }
+    sqlx::query("INSERT INTO member_roles SELECT $1,$2,unnest($3::uuid[])")
+        .bind(id)
+        .bind(m)
+        .bind(&b.role_ids)
+        .execute(&mut *p.tx)
+        .await?;
+    keep_admin(&mut p).await?;
+    let v = json!({"id":m,"role_ids":b.role_ids});
+    p.emit("member.roles_changed", "member", m, v.clone())
+        .await?;
+    p.finish(v).await
+}
+
 #[derive(Deserialize)]
 struct Invite {
     #[serde(default)]
     role_ids: Vec<Uuid>,
+}
+
+impl Project {
+    /// Nobody can hand out a right they do not hold.
+    async fn grantable(&mut self, roles: &[Uuid]) -> ResultApi<()> {
+        self.require(perm::MEMBER_INVITE)?;
+        for role in roles {
+            let rights: Vec<String> =
+                sqlx::query_scalar("SELECT permissions FROM roles WHERE project_id=$1 AND id=$2")
+                    .bind(self.id)
+                    .bind(role)
+                    .fetch_one(&mut *self.tx)
+                    .await?;
+            for right in rights {
+                self.require(&right)?
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn invite(
@@ -253,25 +335,16 @@ async fn invite(
     Json(b): Json<Invite>,
 ) -> ResultApi {
     let mut p = Project::open(&a.db, id, h, true).await?;
-    p.require(perm::MEMBER_INVITE)?;
-    for role in &b.role_ids {
-        let rights: Vec<String> =
-            sqlx::query_scalar("SELECT permissions FROM roles WHERE project_id=$1 AND id=$2")
-                .bind(id)
-                .bind(role)
-                .fetch_one(&mut *p.tx)
-                .await?;
-        for right in rights {
-            p.require(&right)?
-        }
-    }
+    p.grantable(&b.role_ids).await?;
     let token = auth::token();
     let invitation: Uuid = sqlx::query_scalar(
-        "INSERT INTO invitations(project_id,token_hash,role_ids) VALUES($1,$2,$3) RETURNING id",
+        "INSERT INTO invitations(project_id,token_hash,role_ids,created_by) VALUES($1,$2,$3,$4)
+             RETURNING id",
     )
     .bind(id)
     .bind(auth::hash(&token))
     .bind(b.role_ids)
+    .bind(p.member)
     .fetch_one(&mut *p.tx)
     .await?;
     p.emit("invitation.created", "invitation", invitation, json!({}))
@@ -280,16 +353,34 @@ async fn invite(
 }
 
 async fn accept(State(a): State<App>, h: Human, Path(token): Path<String>) -> ResultApi {
+    let hash = auth::hash(&token);
     let mut tx = a.db.begin().await?;
-    let (id, roles): (Uuid, Vec<Uuid>) = sqlx::query_as(
-        "UPDATE invitations SET used_by=$2,used_at=now()
-        WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() RETURNING project_id,role_ids",
+    let id = sqlx::query_scalar("SELECT project_id FROM invitations WHERE token_hash=$1")
+        .bind(&hash)
+        .fetch_one(&mut *tx)
+        .await?;
+    // Role changes take the same lock, so the creator's rights below are current.
+    lock_project(&mut tx, id).await?;
+    let (roles, creator): (Vec<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "UPDATE invitations SET used_by=$2,used_at=now() WHERE token_hash=$1 AND used_at IS NULL
+             AND expires_at>clock_timestamp() RETURNING role_ids,created_by",
     )
-    .bind(auth::hash(&token))
+    .bind(&hash)
     .bind(h.user)
     .fetch_one(&mut *tx)
     .await?;
-    lock_project(&mut tx, id).await?;
+    let creator: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM project_members WHERE project_id=$1 AND id=$2 AND status='active'",
+    )
+    .bind(id)
+    .bind(creator)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut inviter = Project::load(tx, id, creator).await?;
+    if inviter.grantable(&roles).await.is_err() {
+        return Err(MISSING);
+    }
+    let mut tx = inviter.tx;
     let member: Uuid = sqlx::query_scalar(
         "INSERT INTO project_members(project_id,user_id) VALUES($1,$2) RETURNING id",
     )
