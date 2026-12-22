@@ -9,12 +9,13 @@ Updated 2026-12-22. Each package has its own branch and pull request. Ismail mer
 - **E1** safe worktrees — [pull request 3](https://github.com/Ismail-Nd/makria-age/pull/3), [evidence](E1.md)
 - **D1** personal agents — [pull request 4](https://github.com/Ismail-Nd/makria-age/pull/4), [evidence](D1.md)
 - **D2** coordination — [pull request 5](https://github.com/Ismail-Nd/makria-age/pull/5), [evidence](D2.md)
+- **E2** reviewed branches and pull requests — [pull request 6](https://github.com/Ismail-Nd/makria-age/pull/6), [evidence](E2.md)
 
 Merge in this order. Each branch contains the one before it.
 
 ## In progress
 
-- **E2** reviewed branches and pull requests — `age/e2-reviewed-integration`
+Nothing. Both stacks are done up to the points below.
 
 ## Needs a person
 
