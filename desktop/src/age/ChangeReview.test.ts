@@ -76,11 +76,16 @@ it("reviews the index and working tree independently without write actions", asy
     relative: "Player.cpp",
     staged: false,
   });
-  const file = host.querySelector("select")!;
-  await act(async () => {
-    file.value = "staged:Player.cpp";
-    file.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label^="Changed file:"]')!
+      .click(),
+  );
+  await act(async () =>
+    [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find((option) => option.textContent === "Staged · Player.cpp")!
+      .click(),
+  );
   expect(request).toHaveBeenLastCalledWith("git_file_diff", {
     cwd: "/game",
     relative: "Player.cpp",

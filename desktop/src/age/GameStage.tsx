@@ -18,8 +18,6 @@ import { DocumentImage } from "../features/sessions/ui/DocumentImage";
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  Check,
   ExternalLink,
   FolderOpen,
   GitBranch,
@@ -36,6 +34,13 @@ import {
   Maximize2,
   ImagePlus,
 } from "../shared/ui/icons";
+import {
+  HARNESS_TITLE,
+  type HarnessId,
+} from "../features/sessions/model/session";
+import { HarnessIcon } from "../features/sessions/ui/HarnessIcon";
+import { prettyParent } from "../shared/lib/paths";
+import { SearchableSelect } from "../shared/ui/SearchableSelect";
 import { ChangeReview } from "./ChangeReview";
 import { inventory, preferredEditor } from "./stageModel";
 import "./stage.css";
@@ -55,7 +60,21 @@ type Props = {
   settings: () => void;
 };
 const IDE = "age.preferredEditor";
+const OPEN_FOLDER = "*";
+const STATE = { input: "Needs input", working: "Working", idle: "Idle" };
 const basename = (path: string) => path.split(/[\\/]/).pop() || path;
+// The name leads so it survives truncation; the parent tells recents apart.
+const folderLabel = (path: string) =>
+  basename(path) + " — " + prettyParent(path);
+const harnessName = (id: string) =>
+  id in HARNESS_TITLE ? HARNESS_TITLE[id as HarnessId] : id || "Agent";
+function Harness({ id }: { id: string }) {
+  return id in HARNESS_TITLE ? (
+    <HarnessIcon harness={id as HarnessId} className="ag-mark" />
+  ) : (
+    <Sparkles className="ag-mark" />
+  );
+}
 function picture(cwd: string, file: ProjectFile) {
   return (
     <DocumentImage
@@ -204,22 +223,37 @@ export function GameStage({
     }
     void openInExternalEditor(editor.id, cwd).catch((e) => notify(String(e)));
   }
-  const activeState =
-    active && approvals.has(active.id)
-      ? "Needs input"
-      : active?.busy
-        ? "Working"
-        : "Ready";
+  const showing = !!panel || review || assets;
+  const reviewing = !panel && review;
+  const activeState = active
+    ? approvals.has(active.id)
+      ? "input"
+      : active.busy || busy.has(active.id)
+        ? "working"
+        : "idle"
+    : "idle";
+  const folders = [
+    ...(local ? [{ value: cwd, label: folderLabel(cwd), keywords: cwd }] : []),
+    ...recent
+      .filter((p) => p.path !== cwd && isLocalProject(p.path))
+      .map((p) => ({
+        value: p.path,
+        label: folderLabel(p.path),
+        keywords: p.path,
+      })),
+    { value: OPEN_FOLDER, label: "Open folder…" },
+  ];
   const closeRail = () => {
     if (window.innerWidth <= 900) setRail(false);
   };
   return (
     <>
       {rail && (
-        <aside className="ag ag-rail">
-          <div className="ag-line">
+        <aside className="ag ag-rail" data-panel={showing}>
+          <div className="ag-head">
             <strong>Workspace</strong>
             <button
+              className="age-icon-button"
               title="New session"
               aria-label="New session"
               onClick={() => {
@@ -231,8 +265,10 @@ export function GameStage({
               <Plus />
             </button>
           </div>
-          <div onClick={closeRail}>{workspace?.navigation}</div>
-          <section>
+          <div className="ag-nav" onClick={closeRail}>
+            {workspace?.navigation}
+          </div>
+          <section className="ag-section">
             <h4>My agents</h4>
             {current
               .filter(
@@ -240,39 +276,42 @@ export function GameStage({
                   !("archived" in s && s.archived) &&
                   !("sidebarHidden" in s && s.sidebarHidden),
               )
-              .map((s) => (
-                <button
-                  className="ag-item"
-                  key={s.id}
-                  aria-pressed={s.id === active?.id}
-                  onClick={() => {
-                    workspace?.close();
-                    if (s.id !== active?.id) selectSession(s.id);
-                    closeRail();
-                  }}
-                >
-                  <Sparkles />
-                  <span>
-                    <b>{s.title || "New session"}</b>
-                    <small>
-                      {s.harness} ·{" "}
-                      {approvals.has(s.id)
-                        ? "Needs input"
-                        : busy.has(s.id)
-                          ? "Working"
-                          : "Idle"}
-                    </small>
-                  </span>
-                </button>
-              ))}
+              .map((s) => {
+                const state = approvals.has(s.id)
+                  ? "input"
+                  : busy.has(s.id)
+                    ? "working"
+                    : "idle";
+                return (
+                  <button
+                    className="ag-item ag-session"
+                    key={s.id}
+                    aria-pressed={s.id === active?.id}
+                    onClick={() => {
+                      workspace?.close();
+                      if (s.id !== active?.id) selectSession(s.id);
+                      closeRail();
+                    }}
+                  >
+                    <Harness id={s.harness} />
+                    <span>
+                      <b>{s.title || "New session"}</b>
+                      <small>
+                        {harnessName(s.harness)} ·{" "}
+                        <em data-state={state}>{STATE[state]}</em>
+                      </small>
+                    </span>
+                  </button>
+                );
+              })}
             {!current.length && (
-              <button onClick={newSession}>
+              <button className="ag-item" onClick={newSession}>
                 <Plus />
-                Start session
+                <b>Start session</b>
               </button>
             )}
           </section>
-          <section>
+          <section className="ag-section">
             <h4>Scenes</h4>
             {!scenes.length && (
               <p>{loading ? "Scanning…" : "No scene files found"}</p>
@@ -298,108 +337,148 @@ export function GameStage({
               </button>
             ))}
           </section>
-          <button className="ag-settings" onClick={settings}>
+          <button className="ag-item ag-settings" onClick={settings}>
             <Settings />
-            Settings
+            <b>Settings</b>
           </button>
         </aside>
       )}
-      <section
-        className="ag ag-center"
-        data-panel={!!panel || review || assets}
-        data-wide={!panel && focus && assets && !review}
-      >
-        <div className="ag-line ag-bar">
-          <button
-            aria-label="Toggle sidebar"
-            aria-pressed={rail}
-            onClick={() => setRail(!rail)}
-          >
-            <PanelLeft />
-          </button>
-          <button
-            aria-label="Open game folder"
-            title="Open game folder"
-            onClick={openFolder}
-          >
-            <FolderOpen />
-          </button>
-          <label className="ag-dropdown" title={cwd}>
-            <b>{local ? basename(cwd) : "Open project"}</b>
-            <ChevronDown />
-            <select
-              aria-label="Switch project folder"
-              value={cwd}
-              onChange={(e) =>
-                e.target.value === "*"
-                  ? openFolder()
-                  : selectFolder(e.target.value)
-              }
-            >
-              <option value={cwd}>{cwd}</option>
-              {recent
-                .filter((p) => p.path !== cwd && isLocalProject(p.path))
-                .map((p) => (
-                  <option key={p.path} value={p.path}>
-                    {p.path}
-                  </option>
-                ))}
-              <option value="*">Open folder…</option>
-            </select>
-          </label>
-          <button
-            title="Refresh project"
-            aria-label="Refresh project"
-            disabled={loading || !local}
-            onClick={() => {
-              setSync((s) => s + 1);
-              notify("");
-            }}
-          >
-            <RefreshCw />
-          </button>
-          <button
-            aria-label="Assets"
-            title="Browse assets"
-            aria-pressed={!panel && assets && !review}
-            onClick={() => {
-              setFocus(false);
-              workspace?.close();
-              setAssets(!!panel || review || !assets);
-              setReview(false);
-            }}
-          >
-            <ImagePlus />
-            Assets
-          </button>
-          <button
-            className="ag-play"
-            disabled={!project || launching}
-            title={
-              project
-                ? "Launch " + project.relative
-                : "Open a folder with project.godot or a .uproject"
+      <header className="ag ag-bar">
+        <button
+          className="age-icon-button"
+          aria-label="Toggle sidebar"
+          title="Toggle sidebar"
+          aria-pressed={rail}
+          onClick={() => setRail(!rail)}
+        >
+          <PanelLeft />
+        </button>
+        <button
+          className="age-icon-button"
+          aria-label="Open game folder"
+          title="Open game folder"
+          onClick={openFolder}
+        >
+          <FolderOpen />
+        </button>
+        <div className="ag-folder" title={cwd}>
+          <SearchableSelect
+            label="Switch project folder"
+            variant="row"
+            value={local ? cwd : ""}
+            placeholder="Open project"
+            searchPlaceholder="Search folders…"
+            searchable={folders.length > 8}
+            options={folders}
+            onChange={(path) =>
+              path === OPEN_FOLDER ? openFolder() : selectFolder(path)
             }
-            onClick={play}
+          />
+        </div>
+        <button
+          className="age-icon-button"
+          title="Refresh project"
+          aria-label="Refresh project"
+          disabled={loading || !local}
+          onClick={() => {
+            setSync((s) => s + 1);
+            notify("");
+          }}
+        >
+          <RefreshCw />
+        </button>
+        <span className="ag-gap" />
+        <button
+          className="age-button"
+          data-variant="ghost"
+          aria-label="Assets"
+          title="Browse assets"
+          aria-pressed={!panel && assets && !review}
+          onClick={() => {
+            setFocus(false);
+            workspace?.close();
+            setAssets(!!panel || review || !assets);
+            setReview(false);
+          }}
+        >
+          <ImagePlus />
+          <span className="ag-label">Assets</span>
+        </button>
+        <button
+          className="age-button ag-play"
+          disabled={!project || launching}
+          title={
+            project
+              ? "Launch " + project.relative
+              : "Open a folder with project.godot or a .uproject"
+          }
+          onClick={play}
+        >
+          <Play />
+          <span className="ag-label">Play</span>
+        </button>
+        <button
+          className="age-button"
+          title="Review changes"
+          disabled={!local}
+          aria-pressed={reviewing}
+          onClick={() => {
+            setFocus(false);
+            workspace?.close();
+            setReview(!!panel || !review);
+          }}
+        >
+          <GitCompare />
+          <span className="ag-label">Review changes</span>
+        </button>
+        <div className="ag-ide">
+          <button
+            className="age-button"
+            data-variant="ghost"
+            disabled={!local}
+            title={editor ? "Open in " + editor.name : "Detect installed IDEs"}
+            onClick={openIDE}
           >
-            <Play />
-            Play
+            <ExternalLink />
+            <span className="ag-label">Open in IDE</span>
+          </button>
+          <SearchableSelect
+            label="Preferred IDE"
+            variant="row"
+            align="end"
+            searchable={false}
+            value={editor?.id ?? ""}
+            placeholder="No IDE detected"
+            emptyLabel="No IDE detected"
+            options={editors.map((e) => ({ value: e.id, label: e.name }))}
+            onChange={(id) => {
+              setPreferred(id);
+              localStorage.setItem(IDE, id);
+            }}
+          />
+        </div>
+      </header>
+      {(message || issue) && (
+        <div className="ag ag-note" role="status">
+          <span>{message || issue}</span>
+          <button
+            className="age-icon-button"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => {
+              notify("");
+              setIssue("");
+            }}
+          >
+            <X />
           </button>
         </div>
-        {(message || issue) && (
-          <div className="ag-note" role="status">
-            {message || issue}
-            <button
-              aria-label="Dismiss"
-              onClick={() => {
-                notify("");
-                setIssue("");
-              }}
-            >
-              <X />
-            </button>
-          </div>
-        )}
+      )}
+      <section
+        className="ag ag-center"
+        data-panel={showing}
+        data-wide={!panel && focus && assets && !review}
+      >
         {panel ??
           (review ? (
             <ChangeReview cwd={cwd} onClose={() => setReview(false)} />
@@ -423,7 +502,7 @@ export function GameStage({
                     <strong>
                       {images.length ? "Select an image" : "No project images"}
                     </strong>
-                    <button onClick={openFolder}>
+                    <button className="age-button" onClick={openFolder}>
                       <FolderOpen />
                       Open game folder
                     </button>
@@ -434,6 +513,7 @@ export function GameStage({
                     {image ? "Image preview" : picked ? "Scene file" : "Assets"}
                   </span>
                   <button
+                    className="age-icon-button"
                     title="Expand preview"
                     aria-label="Expand preview"
                     aria-pressed={focus}
@@ -442,6 +522,8 @@ export function GameStage({
                     <Maximize2 />
                   </button>
                   <button
+                    className="age-icon-button"
+                    title="Close assets"
                     aria-label="Close assets"
                     onClick={() => {
                       setFocus(false);
@@ -454,12 +536,13 @@ export function GameStage({
                 {image && <span className="ag-caption">{image.relative}</span>}
               </div>
               <div className="ag-assets">
-                <div className="ag-line">
+                <div className="ag-head">
                   <strong>Assets</strong>
-                  <span>{results.length}</span>
-                  <label>
+                  <span className="age-badge">{results.length}</span>
+                  <label className="ag-search">
                     <Search />
                     <input
+                      className="age-field"
                       type="search"
                       aria-label="Filter images"
                       placeholder="Find images"
@@ -471,14 +554,18 @@ export function GameStage({
                     />
                   </label>
                   <button
+                    className="age-icon-button"
                     aria-label="Previous assets"
+                    title="Previous assets"
                     disabled={!pos}
                     onClick={() => setPage(pos - 1)}
                   >
                     <ChevronLeft />
                   </button>
                   <button
+                    className="age-icon-button"
                     aria-label="Next assets"
+                    title="Next assets"
                     disabled={pos + 1 >= pages}
                     onClick={() => setPage(pos + 1)}
                   >
@@ -512,10 +599,11 @@ export function GameStage({
           ) : null)}
       </section>
       <div className="ag ag-agent">
-        <Sparkles />
-        <strong>{active?.harness || "Agent"}</strong>
-        <span>{activeState}</span>
+        <Harness id={active?.harness ?? ""} />
+        <strong>{active ? harnessName(active.harness) : "Agent"}</strong>
+        <em data-state={activeState}>{STATE[activeState]}</em>
         <button
+          className="age-icon-button"
           aria-label="New agent session"
           title="New agent session"
           onClick={newSession}
@@ -523,74 +611,26 @@ export function GameStage({
           <Plus />
         </button>
       </div>
-      <div className="ag ag-controls">
-        <button
-          className="ag-primary"
-          disabled={!local}
-          aria-pressed={!panel && review}
-          onClick={() => {
-            setFocus(false);
-            workspace?.close();
-            setReview(!!panel || !review);
-          }}
-        >
-          <GitCompare />
-          {!panel && review
-            ? assets
-              ? "Return to preview"
-              : "Close review"
-            : "Review changes"}
-        </button>
-        <div className="ag-ide">
-          <button
-            disabled={!local}
-            title={editor?.name || "Detect installed IDEs"}
-            onClick={openIDE}
-          >
-            <ExternalLink />
-            Open in IDE
-          </button>
-          <label className="ag-dropdown">
-            <ChevronDown />
-            <select
-              aria-label="Preferred IDE"
-              value={editor?.id ?? ""}
-              onChange={(e) => {
-                setPreferred(e.target.value);
-                localStorage.setItem(IDE, e.target.value);
-              }}
-            >
-              {!editors.length && <option value="">No IDE detected</option>}
-              {editors.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </div>
       <footer className="ag ag-status">
         <GitBranch />
-        {branch || "No branch"}
+        <span>{branch || "No branch"}</span>
         <span>{local ? "Local checkout" : "Choose a local project"}</span>
         {project ? (
-          <label className="ag-dropdown">
-            <Check />
-            {project.name === "project.godot"
-              ? "Godot"
-              : "Unreal Engine"} · {project.relative}
-            <ChevronDown />
-            <select
-              aria-label="Game manifest"
-              value={project.relative}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {manifests.map((f) => (
-                <option key={f.relative}>{f.relative}</option>
-              ))}
-            </select>
-          </label>
+          <SearchableSelect
+            label="Game manifest"
+            variant="row"
+            align="end"
+            searchable={false}
+            value={project.relative}
+            options={manifests.map((f) => ({
+              value: f.relative,
+              label:
+                (f.name === "project.godot" ? "Godot" : "Unreal Engine") +
+                " · " +
+                f.relative,
+            }))}
+            onChange={choose}
+          />
         ) : (
           <span>No game manifest</span>
         )}

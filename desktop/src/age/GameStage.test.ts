@@ -83,13 +83,14 @@ async function click(text: string) {
   await act(async () => button.click());
 }
 async function choose(label: string, value: string) {
-  const select = host.querySelector<HTMLSelectElement>(
-    'select[aria-label="' + label + '"]',
+  const trigger = host.querySelector<HTMLButtonElement>(
+    'button[aria-label^="' + label + ':"]',
   )!;
-  await act(async () => {
-    select.value = value;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () => trigger.click());
+  const option = [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ].find((el) => el.textContent?.includes(value))!;
+  await act(async () => option.click());
 }
 it("groups game files and prioritizes captured frames", () => {
   const index = inventory(files);
@@ -108,13 +109,13 @@ it("reviews this checkout and returns to the selected preview", async () => {
   );
   await click("Review changes");
   expect(host.textContent).toContain("Reviewing /game");
-  await click("Return to preview");
+  await click("Review changes");
   expect(host.querySelector(".ag-caption")?.textContent).toBe(
     "Screenshots/level.jpg",
   );
 });
 it("hands the current checkout to the preferred installed IDE", async () => {
-  await choose("Preferred IDE", "zed");
+  await choose("Preferred IDE", "Zed");
   await click("Open in IDE");
   expect(openInExternalEditor).toHaveBeenCalledWith("zed", "/game");
   expect(localStorage.getItem("age.preferredEditor")).toBe("zed");
@@ -135,7 +136,7 @@ it("launches only the selected manifest after confirmation", async () => {
 it("keeps previews out of the initial session and after closing review", async () => {
   expect(host.querySelector(".ag-viewport, .ag-strip")).toBeNull();
   await click("Review changes");
-  await click("Close review");
+  await click("Review changes");
   expect(host.querySelector(".ag-viewport")).toBeNull();
   await click("Assets");
   expect(host.querySelector(".ag-strip")).not.toBeNull();
