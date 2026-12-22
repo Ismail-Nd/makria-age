@@ -8,6 +8,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod change;
+
 pub type ProjectId = Uuid;
 pub type MemberId = Uuid;
 pub type AgentId = Uuid;
@@ -293,7 +295,8 @@ pub struct RunAssignment {
     pub system_prompt: String,
     /// The task statement plus assembled context summary.
     pub prompt: String,
-    /// Game repository to work on (clone URL or local path), if the run touches code.
+    /// Shared `owner/name` of the game repository, if the run touches code. The runner
+    /// maps it to a checkout with its own local configuration.
     pub repo: Option<String>,
     /// Glob patterns the agent may modify inside the repo.
     #[serde(default)]
