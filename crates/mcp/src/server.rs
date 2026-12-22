@@ -129,10 +129,18 @@ impl<T: StudioTools> McpServer<T> {
             .get("name")
             .and_then(Value::as_str)
             .ok_or((INVALID_PARAMS, "missing tool name".to_string()))?;
-        if !self.offers(name) {
-            return Err((INVALID_PARAMS, format!("unknown tool: {name}")));
-        }
         let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+        if !self.offers(name) {
+            if !tools::TOOL_NAMES.contains(&name) {
+                return Err((INVALID_PARAMS, format!("unknown tool: {name}")));
+            }
+            // The Studio refuses it too, and keeps a record that the owner can see.
+            let refused = match self.tools.call(name, args).await {
+                Err(e @ ToolError::Rejected { .. }) => e,
+                _ => ToolError::InvalidArguments(format!("{name} is not allowed for this agent")),
+            };
+            return Ok(tool_error_result(&refused));
+        }
         let payload = match tools::validate_arguments(name, args) {
             Ok(Some(payload)) => payload,
             Ok(None) => return Err((INVALID_PARAMS, format!("unknown tool: {name}"))),

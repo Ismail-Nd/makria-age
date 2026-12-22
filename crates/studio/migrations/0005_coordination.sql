@@ -44,4 +44,4 @@ ALTER TABLE agent_messages ADD read_at timestamptz;
 CREATE INDEX message_thread ON agent_messages(chain_root_task_id,created_at);
 CREATE INDEX comment_thread ON comments(target_type,target_id,created_at);
 ALTER TABLE run_sources DROP CONSTRAINT run_sources_kind_check, ADD CONSTRAINT run_sources_kind_check
-    CHECK(kind IN ('instructions','task','dependency','document','attempt','message','discussion'));
+    CHECK(kind IN ('instructions','task','dependency','document','attempt','role','search','message','discussion'));

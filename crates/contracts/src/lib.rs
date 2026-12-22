@@ -258,6 +258,9 @@ impl AgentMessage {
         if self.body.trim().is_empty() {
             return Err("body must not be empty".into());
         }
+        if self.body.contains('\0') {
+            return Err("body must be text".into());
+        }
         if self.body.chars().count() > MESSAGE_BODY_MAX_CHARS {
             return Err(format!("body exceeds {MESSAGE_BODY_MAX_CHARS} characters"));
         }
@@ -445,6 +448,9 @@ pub struct RequestDependency {
 
 impl RequestDependency {
     pub fn validate(&self) -> Result<(), String> {
+        if self.title.contains('\0') || self.needs.contains('\0') {
+            return Err("title and needs must be text".into());
+        }
         if self.title.trim().is_empty() || self.title.chars().count() > 200 {
             return Err("title must have 1 to 200 characters".into());
         }

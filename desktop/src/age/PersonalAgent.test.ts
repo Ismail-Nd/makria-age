@@ -20,6 +20,7 @@ const agent: AgentConfig = {
   tools: ["read_artifact"],
   harness_preference: ["claude_code"],
   writable_paths: ["scenes/world/**"],
+  subscriptions: ["document.changed"],
   limits: { max_turns: 12, max_wall_minutes: 9 },
 };
 const context: RunContext = {
@@ -71,6 +72,7 @@ it("saves unchanged settings exactly as they were", async () => {
     instructions: agent.instructions,
     harness_preference: agent.harness_preference,
     tools: agent.tools,
+    subscriptions: agent.subscriptions,
     limits: agent.limits,
   });
   expect(data.get("agent_status")).toBe("paused");
@@ -80,7 +82,9 @@ it("saves unchanged settings exactly as they were", async () => {
 it("starts a new agent with every tool and no pause control", async () => {
   const form = await render(createElement(AgentFields, {}));
   const settings = agentSettings(new FormData(form));
-  expect(settings.tools).toHaveLength(5);
+  expect(settings.tools).toHaveLength(6);
+  // Starting work without a click is a choice.
+  expect(settings.subscriptions).toEqual([]);
   expect(settings.limits).toEqual({ max_turns: 40, max_wall_minutes: 30 });
   expect(form.textContent).not.toContain("Active");
 });

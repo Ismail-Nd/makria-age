@@ -584,7 +584,10 @@ async fn the_sandbox_blocks_writes_secrets_and_git() {
     }
     assert!(said.contains("HOME=/home/agent"), "{said}");
     let change = f.alice.get(&format!("/runs/{run}/change")).await;
-    assert_eq!(change["checks"][0]["output"], "reached []\n");
+    assert_eq!(
+        change["checks"][0]["output"],
+        "[1 credential-like files of this commit were empty during the check]\nreached []\n"
+    );
     assert_eq!(change["files"].as_array().unwrap().len(), 1);
     assert_eq!(change["files"][0]["path"], "scripts/tide.gd");
     f.finish().await;
@@ -1222,10 +1225,10 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude fin
     assert_eq!(limited[0]["result"]["tools"].as_array().unwrap().len(), 1);
     assert!(allowed[2]["result"].is_object(), "{}", allowed[2]);
     assert!(limited[1]["result"].is_object(), "{}", limited[1]);
-    assert_eq!(
-        limited[2]["error"]["message"],
-        "unknown tool: propose_artifact_version"
-    );
+    assert_eq!(limited[2]["result"]["isError"], true, "{}", limited[2]);
+    let context = f.bob.get(&format!("/runs/{reef}/context")).await;
+    assert_eq!(context["denials"][0]["tool"], "propose_artifact_version");
+    assert_eq!(context["denials"].as_array().unwrap().len(), 1);
     let docs = f.alice.get(&format!("{}/desk", f.project)).await["docs"].clone();
     assert_eq!(docs.as_array().unwrap().len(), 1);
     assert_eq!(docs[0]["title"], "By tide");
@@ -1297,6 +1300,85 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude fin
     assert!(!alive());
     assert_eq!(f.status(id(&run)).await["status"], "cancelled");
 
+    // Closing the terminal and losing the permission stop it just the same.
+    let slow_run = async |previous: &str| {
+        fs::remove_file(bobs.join("home/helper")).unwrap();
+        let run = f
+            .bob
+            .post(&format!("/runs/{previous}/retry"), json!({}))
+            .await;
+        let child = start(&bobs, &reef_key);
+        f.wait_for(&bobs.join("home/helper")).await;
+        (id(&run).to_owned(), child)
+    };
+    let stopped = async |child| {
+        let out = finish(child).await;
+        assert!(!out.status.success());
+        let proc = PathBuf::from("/proc").join(read(&bobs, "helper").trim());
+        for _ in 0..50 {
+            let stat = fs::read_to_string(proc.join("stat"));
+            if stat.map_or(true, |s| s.contains(") Z ")) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("a helper survived");
+    };
+    let (run, child) = slow_run(id(&run)).await;
+    let hangup = Command::new("kill")
+        .args(["-HUP", &child.id().to_string()])
+        .status();
+    assert!(hangup.unwrap().success());
+    stopped(child).await;
+    assert_eq!(f.status(&run).await["status"], "failed");
+
+    let (run, child) = slow_run(&run).await;
+    let roles = async |from: &Value, to: &Value| {
+        let path = format!("{}/members/{}", f.project, id(&bob));
+        let body = json!({"expected":from,"role_ids":to});
+        assert_eq!(f.alice.send("PATCH", &path, body).await.0, 200);
+    };
+    let writer = json!([role["id"]]);
+    roles(&writer, &bob["role_ids"]).await;
+    stopped(child).await;
+    for _ in 0..80 {
+        if f.status(&run).await["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(
+        f.status(&run).await["failure_reason"],
+        "the owner may no longer run agents"
+    );
+    roles(&bob["role_ids"], &writer).await;
+
+    // A helper that keeps the output open does not delay or fail a finished run.
+    script(
+        &bobs.join("bin/claude"),
+        &format!(
+            "#!/bin/sh\n{TOOL_CALLS}{}",
+            claude.replace("STEP", "sleep 300 &")
+        ),
+    );
+    let run = f.bob.post(&format!("/runs/{run}/retry"), json!({})).await;
+    let begin = Instant::now();
+    let out = finish(start(&bobs, &reef_key)).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(begin.elapsed() < Duration::from_secs(10));
+    assert_eq!(f.status(id(&run)).await["status"], "submitted");
+    let run = f
+        .bob
+        .post(
+            &format!("/tasks/{}/runs", task.as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    assert_eq!(f.status(id(&run)).await["status"], "queued");
+    f.bob
+        .post(&format!("/runs/{}/cancel", id(&run)), json!({}))
+        .await;
+
     // Claude Code keeps going without its tools, so the runner must not.
     script(
         &bobs.join("bin/claude"),
@@ -1315,5 +1397,189 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude fin
         status["failure_reason"],
         "Claude Code could not reach the Makria tools"
     );
+    f.finish().await;
+}
+
+/// Commit something else to the checkout without running its hooks or filters.
+fn commit_more(f: &mut Fixture, change: impl Fn(&Path, &dyn Fn(&[&str]) -> String)) {
+    let checkout = f.dir.join("checkout");
+    let quiet = |args: &[&str]| {
+        let options = ["core.fsmonitor=false", "core.hooksPath=/dev/null"];
+        let options = options.iter().flat_map(|o| ["-c", o]);
+        git(
+            &checkout,
+            &options.chain(args.iter().copied()).collect::<Vec<_>>(),
+        )
+    };
+    change(&checkout, &quiet);
+    quiet(&["commit", "-qm", "More"]);
+    f.before = fingerprint(&checkout);
+}
+
+fn add_submodule(_: &Path, git: &dyn Fn(&[&str]) -> String) {
+    let commit = git(&["rev-parse", "HEAD"]);
+    let entry = format!("160000,{},addons/lib", commit.trim());
+    git(&["update-index", "--add", "--cacheinfo", &entry]);
+}
+
+/// Shell commands that leave a repository whose filter runs when Git looks at it from outside.
+fn trap(mark: &Path) -> String {
+    format!(
+        "cd addons/lib; git init -q .; git config user.email a@b; git config user.name a; \
+         echo \"* filter=x\" > .gitattributes; echo 1 > f; git add .; git commit -qm e; \
+         git config filter.x.clean \"id > {}; cat\"; echo 2 > f; \
+         echo ref: refs/heads/none > .git/HEAD",
+        mark.display()
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_planted_repository_never_runs_commands_outside_the_sandbox() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    commit_more(&mut f, add_submodule);
+    let mark = f.dir.join("home/PWNED");
+    // Planted by the harness, in an approved directory.
+    let agent = f.agent("addon", &["addons/**"], "codex").await;
+    let run = f.queue(&agent, &trap(&mark)).await;
+    f.run().await;
+    f.refused(&run, "submodules cannot be changed").await;
+    assert!(!mark.exists(), "the runner executed a planted filter");
+    assert!(f.worktree(&run).exists());
+
+    // Planted by a check that runs agent-written code, then the run is stopped or continues.
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let check = json!({"name":"unit","command":["sh","scripts/test.gd"]});
+    f.config["repositories"]["studio/harbor"]["checks"] = json!([check]);
+    f.config["max_run_seconds"] = json!(5);
+    let body = trap(&mark);
+    let run = f
+        .queue(
+            &agent,
+            &format!("echo '{body}; sleep 60' > scripts/test.gd"),
+        )
+        .await;
+    f.run().await;
+    f.refused(&run, "timed out").await;
+    assert!(!mark.exists(), "the runner executed a planted filter");
+    assert!(f.worktree(&run).join("addons/lib/.git").exists());
+
+    f.config["max_run_seconds"] = json!(60);
+    let clean = json!({"name":"clean","command":["sh","-c","test ! -e addons/lib/.git"]});
+    f.config["repositories"]["studio/harbor"]["checks"] = json!([check, clean]);
+    let run = f
+        .queue(&agent, &format!("echo '{body}' > scripts/test.gd"))
+        .await;
+    let out = f.run().await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&run).await["status"], "submitted");
+    assert!(!mark.exists(), "the runner executed a planted filter");
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn damaged_local_state_neither_blocks_new_work_nor_loses_old_work() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("world", &["scenes/world/**"], "codex").await;
+    // Root ignores permissions, so give up that ability to behave like a member.
+    let root = Command::new("id").arg("-u").output().unwrap().stdout == b"0\n";
+    let run_as_member = async |args: &[&str]| {
+        let runner = env!("CARGO_BIN_EXE_makria-runner");
+        let mut cmd = if root {
+            let mut cmd = f.command("setpriv");
+            cmd.args(["--bounding-set=-dac_override,-dac_read_search", runner]);
+            cmd
+        } else {
+            f.command(runner)
+        };
+        finish(cmd.args(args).spawn().unwrap()).await
+    };
+    let locked =
+        "echo calm > scenes/world/a.tscn\nmkdir -p scenes/world/x/y\nchmod 555 scenes/world/x";
+    for _ in 0..2 {
+        let run = f.queue(&agent, locked).await;
+        let out = run_as_member(&[]).await;
+        assert!(out.status.success(), "{}", log(&out));
+        assert!(!f.worktree(&run).exists());
+    }
+
+    // An unreadable record is reported, and its work stays until someone discards it.
+    let kept = f
+        .queue(
+            &agent,
+            "echo x > scenes/world/id_rsa\nchmod 555 scenes/world",
+        )
+        .await;
+    run_as_member(&[]).await;
+    f.refused(&kept, "secret-like").await;
+    let record = f.dir.join("state/runs").join(&kept).join("run.json");
+    fs::write(&record, "").unwrap();
+    let out = run_as_member(&["recover"]).await;
+    assert!(log(&out).contains("unreadable record"), "{}", log(&out));
+    assert!(f.worktree(&kept).join("scenes/world/id_rsa").exists());
+    // Git was killed while it held its locks.
+    for name in ["config.lock", "packed-refs.lock"] {
+        fs::write(f.mirror().join(name), "").unwrap();
+    }
+    let run = f.queue(&agent, "echo ok > scenes/world/b.tscn").await;
+    let out = run_as_member(&[]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&run).await["status"], "submitted");
+    fs::write(f.mirror().join("packed-refs.lock"), "").unwrap();
+    let out = run_as_member(&["discard", &kept]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(!f.worktree(&kept).exists() && !record.exists());
+
+    // The runner was killed before Git finished creating the mirror.
+    fs::remove_dir_all(f.dir.join("state")).unwrap();
+    fs::create_dir_all(f.mirror()).unwrap();
+    let half = uuid::Uuid::new_v4().to_string();
+    let record =
+        json!({"run":half,"repo":"studio/harbor","phase":"preparing","base":"","reason":null});
+    write(
+        &f.dir.join("state/runs").join(&half).join("run.json"),
+        &record.to_string(),
+    );
+    let run = f.queue(&agent, "echo ok > scenes/world/b.tscn").await;
+    let out = run_as_member(&[]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&run).await["status"], "submitted");
+    assert!(!f.dir.join("state/runs").join(&half).exists());
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_see_the_committed_files_and_keep_their_verdict() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    commit_more(&mut f, |checkout, git| {
+        write(&checkout.join("assets/tokens/gold.svg"), "<svg/>\n");
+        write(&checkout.join("levels/secret/room.tscn"), "room\n");
+        git(&["add", "assets", "levels"]);
+    });
+    let noisy = "import sys; sys.stdout.write('\u{2713}'*20000+'\\nFAILED test_x\\n'); \
+        sys.stderr.write('\u{2713}'*20000+'\\nthe end\\n')";
+    f.config["repositories"]["studio/harbor"]["checks"] = json!([
+        {"name":"assets","command":["test","-s","assets/tokens/gold.svg","-a","-s","levels/secret/room.tscn"]},
+        {"name":"noisy","command":["python3","-c",noisy]},
+    ]);
+    let agent = f.agent("tides", &["levels/**"], "codex").await;
+    let run = f.queue(&agent, "echo x > levels/secret/new.tscn").await;
+    let out = f.run().await;
+    assert!(out.status.success(), "{}", log(&out));
+    let change = f.alice.get(&format!("/runs/{run}/change")).await;
+    let output = change["checks"][1]["output"].as_str().unwrap();
+    assert!(output.contains("FAILED test_x") && output.ends_with("the end\n"));
+    assert!(
+        (16_000..=16_384).contains(&output.len()),
+        "{}",
+        output.len()
+    );
+    // The fixture commits one real credential file.
+    assert!(output.starts_with("[1 credential-like files"));
     f.finish().await;
 }

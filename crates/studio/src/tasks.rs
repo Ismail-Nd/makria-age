@@ -148,6 +148,7 @@ async fn update(
     if assigned {
         assignment_event(&mut p, t, &v).await?;
     }
+    agents::withdraw(&mut p, t).await?;
     p.finish(v).await
 }
 

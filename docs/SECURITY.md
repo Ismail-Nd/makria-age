@@ -50,6 +50,10 @@ Only enable automatic cloning for trusted GitHub owners. Existing local Git cred
 
 GitHub sign-in uses the system browser. Studio returns a one-use, one-minute code to a loopback port that AGE opened. The code needs a verifier held in the Rust bridge, so a link started elsewhere cannot capture the session. The database stores only hashes. Any use of a code spends it. Sessions are rows referenced by the signed cookie. Sign-out deletes the row, which also stops copied cookies and open event streams. React receives the account ID and name, never the cookie, CSRF token, code or verifier. Invitation codes do appear in React because a person has to share them. Only administrators change member roles, and a project always keeps one administrator. An invitation works only while its creator still holds the rights it grants. Another user of the same computer could read the sign-in challenge from the process list and finish the sign-in as themselves. The browser page names the account that signed in. Development login accepts any name and is refused off loopback.
 
+## Repository runs
+
+Repository runs require Linux and bubblewrap and refuse to start otherwise. The harness sees its own sign-in file and the host network, but not the home directory, Studio credentials or Git metadata. Checks have no network. The runner treats everything a sandbox leaves behind as hostile and never lets Git open a repository planted there. Memory, process and disk limits are not enforced. See [E1 evidence](validation/E1.md).
+
 ## Runner keys and personal agents
 
 A runner key claims only its member's runs. Studio stores its hash, and creating a new key replaces the old one. The key appears once in the desktop because its owner has to copy it. Anyone who holds it receives that member's queued tasks, including the attached documents and the agent's instructions. Instructions are visible to the agent's owner and to administrators. Studio enforces the tool list of the version a run started with and records refused calls.

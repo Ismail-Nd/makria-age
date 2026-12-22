@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    os::unix::fs::DirBuilderExt,
+    io::{ErrorKind, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -236,14 +237,26 @@ impl State {
             .join("repos")
             .join(format!("{owner}__{name}.git").to_lowercase()))
     }
-    fn read(&self, run: Uuid) -> Option<Journal> {
-        serde_json::from_slice(&fs::read(self.run_dir(run).join("run.json")).ok()?).ok()
+    /// `None` only if the journal was never written. An unreadable one is an error, because
+    /// it may describe work that must be kept.
+    fn read(&self, run: Uuid) -> Result<Option<Journal>> {
+        match fs::read(self.run_dir(run).join("run.json")) {
+            Err(e) if e.kind() == ErrorKind::NotFound && !self.worktree(run).exists() => Ok(None),
+            Err(e) => Err(format!("unreadable record: {e}").into()),
+            Ok(bytes) => Ok(Some(
+                serde_json::from_slice(&bytes).map_err(|e| format!("unreadable record: {e}"))?,
+            )),
+        }
     }
     fn write(&self, journal: &Journal) -> Result<()> {
         let path = self.run_dir(journal.run).join("run.json");
         let next = path.with_extension("next");
-        fs::write(&next, serde_json::to_vec(journal)?)?;
-        Ok(fs::rename(next, path)?)
+        let mut file = File::create(&next)?;
+        file.write_all(&serde_json::to_vec(journal)?)?;
+        // Without this a power failure can leave an empty file behind the new name.
+        file.sync_all()?;
+        fs::rename(next, path)?;
+        Ok(File::open(self.run_dir(journal.run))?.sync_all()?)
     }
     fn runs(&self) -> Result<Vec<Uuid>> {
         let names = |dir: &str| -> Result<Vec<Uuid>> {
@@ -261,7 +274,12 @@ impl State {
         Ok(self
             .runs()?
             .into_iter()
-            .filter_map(|r| self.read(r))
+            .filter_map(|run| {
+                self.read(run).unwrap_or_else(|e| {
+                    eprintln!("Run {run}: {e}");
+                    None
+                })
+            })
             .collect())
     }
 
@@ -277,14 +295,15 @@ impl State {
             if owner.try_lock().is_err() {
                 continue;
             }
-            match self.read(run).map(|j| j.phase) {
-                None | Some(Phase::Preparing) => self.remove(run).await?,
-                Some(Phase::Working | Phase::Committed) => {
-                    self.settle_locked(run, Some("the runner stopped before finishing"))
-                        .await?
-                }
-                Some(Phase::Submitted) => self.drop_worktree(run).await?,
-                Some(Phase::Kept) => {}
+            // One damaged run must not stop the others or any new work.
+            let settled = self
+                .settle_locked(run, Some("the runner stopped before finishing"))
+                .await;
+            if let Err(e) = settled {
+                eprintln!(
+                    "Run {run} was left in {}: {e}. Remove it with: makria-runner discard {run}",
+                    self.worktree(run).display()
+                );
             }
         }
         drop(global);
@@ -299,8 +318,8 @@ impl State {
 
     async fn settle_locked(&self, run: Uuid, failure: Option<&str>) -> Result<()> {
         crate::sandbox::gone(&self.run_dir(run)).await?;
-        let Some(mut journal) = self.read(run) else {
-            return Ok(());
+        let Some(mut journal) = self.read(run)? else {
+            return self.remove(run).await;
         };
         match journal.phase {
             Phase::Preparing => return self.remove(run).await,
@@ -309,19 +328,8 @@ impl State {
             Phase::Working | Phase::Committed => {}
         }
         // Keep anything the agent wrote. Only an untouched worktree is removed.
-        let mirror = self.mirror(&journal.repo)?;
         let path = self.worktree(run);
-        let index = self.run_dir(run).join("settle-index");
-        let _ = fs::remove_file(&index);
-        let tree = snapshot(&mirror, &path, &index, &journal.base).await;
-        let base = git(
-            &mirror,
-            None,
-            &["rev-parse", &format!("{}^{{tree}}", journal.base)],
-        )
-        .await?;
-        let _ = fs::remove_file(&index);
-        if journal.phase == Phase::Working && tree.is_ok_and(|t| Some(t) == text(base).ok()) {
+        if journal.phase == Phase::Working && self.untouched(&journal).await.unwrap_or(false) {
             return self.remove(run).await;
         }
         journal.phase = Phase::Kept;
@@ -333,6 +341,20 @@ impl State {
             failure.unwrap_or("not submitted")
         );
         Ok(())
+    }
+
+    async fn untouched(&self, journal: &Journal) -> Result<bool> {
+        let path = self.worktree(journal.run);
+        // Git runs commands from the configuration of a repository inside the worktree.
+        if !nested(&path)?.is_empty() {
+            return Ok(false);
+        }
+        let mirror = self.mirror(&journal.repo)?;
+        let index = self.run_dir(journal.run).join("settle-index");
+        let tree = snapshot(&mirror, &path, &index, &journal.base).await;
+        let _ = fs::remove_file(&index);
+        let base = format!("{}^{{tree}}", journal.base);
+        Ok(tree? == text(git(&mirror, None, &["rev-parse", &base]).await?)?)
     }
 
     /// Delete kept work after an explicit request.
@@ -355,6 +377,7 @@ impl State {
         let path = self.worktree(run);
         // A Git child that was just killed may still be exiting.
         for attempt in 0.. {
+            unlock(&path);
             match fs::remove_dir_all(&path) {
                 Ok(()) => break,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
@@ -375,6 +398,11 @@ impl State {
         self.drop_worktree(run).await?;
         for repo in fs::read_dir(self.root.join("repos"))? {
             let repo = repo?.path();
+            // A mirror whose creation was interrupted has no references yet.
+            if !repo.join("HEAD").exists() {
+                continue;
+            }
+            unstick(&repo);
             for name in [branch(run), format!("refs/age/base/{run}")] {
                 let _ = fs::remove_file(repo.join(format!("{name}.lock")));
                 // Deleting a missing reference succeeds.
@@ -420,8 +448,20 @@ impl State {
         };
         self.write(&journal)?;
         private_dir(&mirror)?;
+        unstick(&mirror);
+        // Also completes a mirror whose creation was interrupted.
         git(&mirror, None, &["init", "-q", "--bare", "--template="]).await?;
         let kept = format!("refs/age/base/{run}");
+        let shallow = ["rev-parse", "--is-shallow-repository"];
+        if git(&checkout.join(".git"), None, &shallow)
+            .await
+            .is_ok_and(|v| v.starts_with(b"true"))
+        {
+            return Err(
+                "the configured checkout is a shallow clone, complete it with git fetch --unshallow"
+                    .into(),
+            );
+        }
         git(
             &mirror,
             None,
@@ -435,7 +475,8 @@ impl State {
                 &format!("{base}:{kept}"),
             ],
         )
-        .await?;
+        .await
+        .map_err(|_| "the base could not be fetched, the checkout must be a complete clone")?;
         let commit = format!("{kept}^{{commit}}");
         let base = text(git(&mirror, None, &["rev-parse", "--verify", &commit]).await?)?;
         let path = self.worktree(run);
@@ -508,6 +549,56 @@ impl State {
         self.write(&work.journal)?;
         Ok(head)
     }
+}
+
+/// Remove locks of a Git process that was killed. Only called while holding the global lock,
+/// and commands that run without it never take these.
+fn unstick(mirror: &Path) {
+    for name in ["config.lock", "packed-refs.lock", "HEAD.lock"] {
+        let _ = fs::remove_file(mirror.join(name));
+    }
+}
+
+/// Every directory below `root`, without following links. Unreadable ones are errors.
+fn directories(root: &Path, mut visit: impl FnMut(&fs::DirEntry)) -> Result<()> {
+    let mut stack = vec![root.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            visit(&entry);
+            if entry.file_type()?.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Git metadata anywhere below the top of a worktree.
+fn nested(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = vec![];
+    directories(root, |entry| {
+        if entry.file_name().eq_ignore_ascii_case(".git") && entry.path() != root.join(".git") {
+            found.push(entry.path());
+        }
+    })?;
+    Ok(found)
+}
+
+/// Let the runner enter and empty directories that sandboxed work made read-only.
+fn unlock(root: &Path) {
+    let open = |path: &Path| {
+        if let Ok(meta) = path.symlink_metadata()
+            && meta.is_dir()
+            && meta.permissions().mode() & 0o700 != 0o700
+        {
+            let mode = meta.permissions().mode() | 0o700;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        }
+    };
+    open(root);
+    // An error shows up again in the removal that follows.
+    let _ = directories(root, |entry| open(&entry.path()));
 }
 
 fn branch(run: Uuid) -> String {
@@ -714,6 +805,16 @@ impl Workspace {
             .join(self.journal.run.to_string());
         let index = admin.join("index");
         let work = Some((self.path.as_path(), index.as_path()));
+        // The previous check could write anywhere here.
+        unlock(&self.path);
+        for path in nested(&self.path)? {
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => fs::remove_dir_all(path)?,
+                Ok(_) => fs::remove_file(path)?,
+                // It was inside another one.
+                Err(_) => {}
+            }
+        }
         git(&admin, work, &["reset", "-q", "--hard", "HEAD"]).await?;
         git(&admin, work, &["clean", "-ffdxq"]).await?;
         Ok(())

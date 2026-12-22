@@ -103,6 +103,10 @@ Connected GitHub sign-in, revocable sign-out, invitation errors and member role 
 
 Added a repeatable pilot with two device processes, a real Studio and a temporary Git remote. It covers dirty files, simultaneous pushes, branch protection, LFS, credential changes and offline recovery. Two physical devices remain untested. See [C1a evidence](validation/C1a.md).
 
+## 2026-12-22 — E1 isolated worktrees
+
+Added sandboxed repository runs with approved paths, local checks and independent review. An independent review found a sandbox escape and three other serious defects, which are fixed and tested. No signed-in harness was used. See [E1 evidence](validation/E1.md).
+
 ## 2026-12-22 — D1 personal agents
 
 Added agent settings, task documents, a record of what each run received, retries, runner keys and a Claude Code path for knowledge tasks. Two owners ran separate tasks at the same time through stand-ins for Codex and Claude Code. No signed-in model was used. See [D1 evidence](validation/D1.md).

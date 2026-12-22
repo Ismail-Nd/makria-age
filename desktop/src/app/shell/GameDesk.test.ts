@@ -180,6 +180,7 @@ const failedRun = {
   attempt: 1,
   retried: false,
 };
+let inbox = {};
 async function openDesk(
   page: string,
   permissions = ["project.admin"],
@@ -217,10 +218,22 @@ async function openDesk(
         ],
         runs: [failedRun, { ...failedRun, id: "run-2", retried: true }],
         activity: [],
+        ...inbox,
         docs: [],
       };
     if (path === "projects/game/invitations") return { token: "sample" };
     if (path === "projects/game/runner-key") return { key: "sample-key" };
+    if (path.endsWith("/comments"))
+      return [
+        {
+          id: "c1",
+          at: "2026-01-01T10:00:00Z",
+          author: "@builder",
+          to: "@resting",
+          human: false,
+          body: "Which height?",
+        },
+      ];
     if (path.endsWith("/events")) return [];
     if (path.endsWith("/context"))
       return {
@@ -241,6 +254,7 @@ async function openDesk(
         tools: ["read_artifact"],
         harness_preference: ["codex"],
         writable_paths: [],
+        subscriptions: ["document.changed"],
         limits: { max_turns: 40, max_wall_minutes: 30 },
       };
     return {};
@@ -489,13 +503,16 @@ it("saves agent settings against the version that was opened", async () => {
       instructions: "Go big",
       harness_preference: ["codex"],
       tools: ["read_artifact"],
+      subscriptions: ["document.changed"],
       limits: { max_turns: 40, max_wall_minutes: 30 },
     },
   });
 });
 
 it("retries a failed run once and never offers a paused agent", async () => {
-  const requests = await openDesk("Team & agents");
+  const requests = await openDesk("Team & agents", undefined, [
+    { ...task, assignee_member_id: null, assignee_agent_id: "bot" } as never,
+  ]);
   const history = [
     ...document.querySelectorAll<HTMLButtonElement>(
       '[aria-label="Run history: Lookout @builder"]',
@@ -515,6 +532,84 @@ it("retries a failed run once and never offers a paused agent", async () => {
   await clickButton("New task");
   await clickButton("Assign to: Unassigned");
   expect(document.body.textContent).not.toContain("@resting");
+});
+
+it("puts agent requests, questions and stalled discussions in front of their owner", async () => {
+  const request = {
+    id: "ask",
+    title: "Sea height",
+    needs: "In meters",
+    task: "second",
+    from: "resting",
+    to: "builder",
+    owner: "me",
+  };
+  inbox = {
+    requests: [
+      request,
+      { ...request, id: "other", title: "Sky", owner: "you" },
+    ],
+    notices: [{ id: "n1", task: "first", agent: "builder", text: "D-1 moved" }],
+    runs: [{ ...failedRun, status: "awaiting_input", question: "How high?" }],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Overview", undefined, [
+    { ...task, needs_person: true } as never,
+    { ...task, id: "second", key: "T-2", title: "Bridge" },
+  ]);
+  const sent = (path: string, body: object, method = "POST") =>
+    expect(requests).toHaveBeenCalledWith("makria_request", {
+      path,
+      method,
+      body,
+    });
+  expect(document.querySelector('[aria-label="Accept: Sky"]')).toBeNull();
+
+  await clickButton("Accept: Sea height");
+  await clickButton("Accept");
+  sent("dependency-requests/ask/accept", {});
+  await clickButton("Accept: Sea height");
+  await clickButton("Provided by: A new task for @builder");
+  await clickButton("T-1 Lookout");
+  await clickButton("Accept");
+  sent("dependency-requests/ask/accept", { task_id: "first" });
+
+  await clickButton("Decline: Sea height");
+  dialog()!.querySelector("textarea")!.value = "Not now";
+  await clickButton("Decline");
+  sent("dependency-requests/ask/decline", { reason: "Not now" });
+
+  await clickButton("Dismiss: D-1 moved");
+  sent("notices/n1/dismiss", {});
+
+  await clickButton("Answer: Lookout");
+  dialog()!.querySelector<HTMLInputElement>('[name="answer"]')!.value = "Ten";
+  await clickButton("Save");
+  sent("runs/run-1/answer", { answer: "Ten" });
+
+  await clickButton("Discuss: Lookout");
+  expect(dialog()!.textContent).toContain("@builder to @resting · Agent");
+  dialog()!.querySelector("textarea")!.value = "Ten meters";
+  await clickButton("Send");
+  sent("tasks/first/comments", { body: "Ten meters" });
+  await clickButton("Close for agents");
+  sent("tasks/first/discussion", { closed: true }, "PATCH");
+});
+
+it("does not queue a blocked task", async () => {
+  await openDesk("Tasks", undefined, [
+    {
+      ...task,
+      assignee_member_id: null,
+      assignee_agent_id: "bot",
+      blocked: true,
+    } as never,
+  ]);
+  const queue = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Queue run",
+  );
+  expect(queue!.disabled).toBe(true);
+  expect(document.body.textContent).toContain("Blocked");
 });
 
 it("shows a runner key once", async () => {
