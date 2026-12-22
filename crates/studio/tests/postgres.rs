@@ -1133,3 +1133,403 @@ async fn desktop_readiness() {
     assert_eq!(fixture.http.get(&url).send().await.unwrap().status(), 503);
     fixture.finish().await;
 }
+
+/// Two people in one project, each allowed to run agents of their own.
+struct Team {
+    alice: Session,
+    bob: Session,
+    /// `/projects/{id}`
+    p: String,
+    api: String,
+}
+impl Team {
+    async fn start(f: &Fixture) -> Self {
+        let alice = Session::login(&f.http, &f.root, "alice").await;
+        let bob = Session::login(&f.http, &f.root, "bob").await;
+        let project = alice.post("/projects", json!({"name":"Moon Harbor"})).await;
+        let p = format!("/projects/{}", id(&project));
+        let role = alice
+            .post(
+                &format!("{p}/roles"),
+                json!({"name":"World","responsibilities":"Build the world","permissions":[
+                    "agent.configure.own","agent.run.own","artifact.propose","artifact.approve:*",
+                    "task.create","task.assign"]}),
+            )
+            .await;
+        let invitation = alice
+            .post(
+                &format!("{p}/invitations"),
+                json!({"role_ids":[role["id"]]}),
+            )
+            .await;
+        let token = invitation["token"].as_str().unwrap();
+        bob.post(&format!("/invitations/{token}/accept"), json!({}))
+            .await;
+        Self {
+            alice,
+            bob,
+            p,
+            api: format!("{}/api/agent/v1/runs", f.root),
+        }
+    }
+    /// An agent and a task assigned to it.
+    async fn agent(&self, owner: &Session, agent: Value, title: &str) -> (String, String) {
+        let agent = owner.post(&format!("{}/agents", self.p), agent).await;
+        let task = owner
+            .post(
+                &format!("{}/tasks", self.p),
+                json!({"title":title,"assignee_agent_id":agent["id"]}),
+            )
+            .await;
+        (id(&agent).into(), id(&task).into())
+    }
+    async fn key(&self, owner: &Session) -> String {
+        let v = owner
+            .post(&format!("{}/runner-key", self.p), json!({}))
+            .await;
+        v["key"].as_str().unwrap().into()
+    }
+    fn claim(&self, key: &str) -> RequestBuilder {
+        self.alice
+            .http
+            .post(format!("{}/claim", self.api))
+            .bearer_auth(key)
+    }
+    async fn take(&self, key: &str) -> RunAssignment {
+        serde_json::from_value(ok(self.claim(key)).await).unwrap()
+    }
+    fn call(&self, job: &RunAssignment, path: &str, body: Value) -> RequestBuilder {
+        self.alice
+            .http
+            .post(format!("{}/{}/{path}", self.api, job.run_id))
+            .bearer_auth(&job.run_token)
+            .json(&body)
+    }
+}
+
+#[tokio::test]
+async fn personal_agents_stay_with_their_owner() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (alice, bob, p) = (&team.alice, &team.bob, &team.p);
+    let (tide, coast) = team
+        .agent(
+            alice,
+            json!({"handle":"tide","instructions":"Prefer calm water",
+                "harness_preference":["codex"],"tools":["search_knowledge","read_artifact"]}),
+            "Plan coast",
+        )
+        .await;
+    let (reef, harbor) = team
+        .agent(
+            bob,
+            json!({"handle":"reef","instructions":"Prefer storms",
+                "harness_preference":["claude_code"]}),
+            "Plan harbor",
+        )
+        .await;
+
+    // Only the owner changes an agent. An administrator may read its instructions.
+    status(bob.req("GET", &format!("/agents/{tide}")), 403).await;
+    assert_eq!(
+        alice.get(&format!("/agents/{reef}")).await["instructions"],
+        "Prefer storms"
+    );
+    let edit = |who: &Session, agent: &str, b: Value| {
+        who.req("PATCH", &format!("/agents/{agent}")).json(&b)
+    };
+    let change = json!({"expected_version":1,"instructions":"Prefer reefs"});
+    status(edit(alice, &reef, change.clone()), 403).await;
+    status(edit(bob, &tide, change.clone()), 403).await;
+    for bad in [
+        json!({"expected_version":1,"tools":["shell"]}),
+        json!({"expected_version":1,"harness_preference":[]}),
+        json!({"expected_version":1,"limits":{"max_turns":0,"max_wall_minutes":5}}),
+        json!({"expected_version":1,"status":"deleted"}),
+        json!({"expected_version":1,"instructions":"x".repeat(20_001)}),
+    ] {
+        status(edit(bob, &reef, bad), 400).await;
+    }
+    status(
+        edit(
+            bob,
+            &reef,
+            json!({"expected_version":1,"writable_paths":["**"]}),
+        ),
+        422,
+    )
+    .await;
+    status(
+        bob.req("POST", &format!("{p}/agents"))
+            .json(&json!({"handle":"big","instructions":"x".repeat(20_001)})),
+        400,
+    )
+    .await;
+
+    // Context: a dependency, an approved document and one without an approved version.
+    let doc = async |key: &str, body: String| {
+        alice
+            .post(
+                &format!("{p}/artifacts"),
+                json!({"type":"world","key":key,"title":"Tides","content_md":body}),
+            )
+            .await
+    };
+    let approved = doc("W-1", "Tides rise at dusk".into()).await;
+    let draft = doc("W-2", "Unreviewed idea".into()).await;
+    let long = doc("W-3", "é".repeat(30_000)).await;
+    for d in [&approved, &long] {
+        bob.post(
+            &format!("/artifacts/{}/versions/1/approve", id(d)),
+            json!({}),
+        )
+        .await;
+    }
+    for d in [&approved, &draft, &long] {
+        bob.post(
+            &format!("/tasks/{harbor}/documents"),
+            json!({"artifact_id":d["id"]}),
+        )
+        .await;
+    }
+    status(
+        bob.req("POST", &format!("/tasks/{harbor}/documents"))
+            .json(&json!({"artifact_id":approved["id"]})),
+        409,
+    )
+    .await;
+    bob.post(
+        &format!("/tasks/{harbor}/dependencies"),
+        json!({"depends_on_task_id":coast}),
+    )
+    .await;
+
+    // A queued run keeps the configuration it was queued with.
+    status(
+        bob.req("POST", &format!("/tasks/{coast}/runs"))
+            .json(&json!({})),
+        404,
+    )
+    .await;
+    alice.post(&format!("/tasks/{coast}/runs"), json!({})).await;
+    let queued = bob.post(&format!("/tasks/{harbor}/runs"), json!({})).await;
+    status(
+        bob.req("POST", &format!("/tasks/{harbor}/runs"))
+            .json(&json!({})),
+        409,
+    )
+    .await;
+    assert_eq!(ok(edit(bob, &reef, change.clone())).await["version"], 2);
+    status(edit(bob, &reef, change), 409).await;
+
+    // Each key takes only its owner's work, in any order.
+    let (akey, bkey) = (team.key(alice).await, team.key(bob).await);
+    let member = alice.get(&format!("{p}/desk")).await["member"].clone();
+    status(
+        team.claim(&bkey)
+            .query(&[("owner_member_id", member.as_str().unwrap())]),
+        403,
+    )
+    .await;
+    let theirs = team.take(&bkey).await;
+    status(team.claim(&bkey), 204).await;
+    let ours = team.take(&akey).await;
+    assert_eq!(theirs.run_id.to_string(), id(&queued));
+    assert_eq!(
+        (
+            theirs.agent_handle.as_str(),
+            theirs.harness_preference.as_slice()
+        ),
+        ("reef", &[contracts::HarnessKind::ClaudeCode][..])
+    );
+    assert_eq!(
+        (
+            ours.agent_handle.as_str(),
+            ours.harness_preference.as_slice()
+        ),
+        ("tide", &[contracts::HarnessKind::Codex][..])
+    );
+    assert!(theirs.system_prompt.contains("Prefer storms"));
+    assert!(!theirs.system_prompt.contains("calm water"));
+    assert!(theirs.prompt.contains("Plan coast") && theirs.prompt.contains("Tides rise at dusk"));
+    assert!(!theirs.prompt.contains("Unreviewed idea"));
+    assert_eq!(theirs.prompt.matches('é').count(), 20_000);
+    assert!(!ours.prompt.contains("Tides rise at dusk"));
+
+    // Everything above is on record, plus what the agent opened by itself.
+    ok(team.call(
+        &theirs,
+        "tools/read_artifact",
+        json!({"artifact_id":approved["id"]}),
+    ))
+    .await;
+    let context = format!("/runs/{}/context", theirs.run_id);
+    let seen = alice.get(&context).await;
+    let sources: Vec<_> = seen["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["how"].as_str().unwrap(),
+                s["kind"].as_str().unwrap(),
+                s["version"].as_i64().unwrap(),
+                s["note"].as_str().unwrap().split(' ').next().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("given", "instructions", 1, ""),
+            ("given", "task", 0, "MKR-2"),
+            ("given", "dependency", 0, "MKR-1,"),
+            ("given", "document", 1, ""),
+            ("given", "document", 0, "Skipped:"),
+            ("given", "document", 1, "Shortened"),
+            ("opened", "document", 1, ""),
+        ]
+    );
+    assert!(!seen.to_string().contains("Prefer storms"));
+
+    // A refused tool is refused, recorded and shown, and never fills the log.
+    for _ in 0..25 {
+        status(
+            team.call(&ours, "tools/ask_owner", json!({"question":"May I?"})),
+            403,
+        )
+        .await;
+    }
+    status(team.call(&ours, "tools/<b>x</b>", json!({})), 403).await;
+    let denials = alice.get(&format!("/runs/{}/context", ours.run_id)).await["denials"].clone();
+    assert_eq!(denials.as_array().unwrap().len(), 20);
+    assert_eq!(denials[0]["tool"], "ask_owner");
+    // One run's token is worthless for another run.
+    let mut crossed = ours.clone();
+    crossed.run_id = theirs.run_id;
+    status(
+        team.call(&crossed, "tools/search_knowledge", json!({"query":"tides"})),
+        401,
+    )
+    .await;
+
+    // Replacing or removing a key locks the old computer out.
+    let newer = team.key(alice).await;
+    status(team.claim(&akey), 401).await;
+    status(team.claim(&newer), 204).await;
+    ok(alice.req("DELETE", &format!("{p}/runner-key"))).await;
+    status(team.claim(&newer), 401).await;
+    let log = alice.get(&format!("{p}/events?limit=200")).await;
+    for secret in [&akey, &bkey, &newer] {
+        assert!(!log.to_string().contains(secret.as_str()));
+    }
+
+    // A paused agent stops at once.
+    let paused = json!({"expected_version":2,"status":"paused"});
+    ok(edit(bob, &reef, paused)).await;
+    status(
+        team.call(&theirs, "tools/search_knowledge", json!({"query":"tides"})),
+        401,
+    )
+    .await;
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn runs_can_be_cancelled_retried_and_time_out() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (alice, bob) = (&team.alice, &team.bob);
+    let (_, task) = team
+        .agent(
+            bob,
+            json!({"handle":"reef","limits":{"max_turns":5,"max_wall_minutes":1}}),
+            "Plan harbor",
+        )
+        .await;
+    let key = team.key(bob).await;
+    let mut run = bob.post(&format!("/tasks/{task}/runs"), json!({})).await;
+    let retry = |who: &Session, r: &Value| {
+        who.req("POST", &format!("/runs/{}/retry", id(r)))
+            .json(&json!({}))
+    };
+    status(retry(bob, &run), 409).await;
+
+    let job = team.take(&key).await;
+    bob.post(&format!("/runs/{}/cancel", id(&run)), json!({}))
+        .await;
+    status(
+        team.call(&job, "tools/search_knowledge", json!({"query":"x"})),
+        401,
+    )
+    .await;
+    status(team.call(&job, "complete", json!({"success":true})), 401).await;
+    // Even an administrator cannot start someone else's agent.
+    status(retry(alice, &run), 404).await;
+
+    let second = ok(retry(bob, &run)).await;
+    assert_eq!(
+        (&second["attempt"], &second["retry_of"]),
+        (&json!(2), &run["id"])
+    );
+    status(retry(bob, &run), 409).await;
+    let job = team.take(&key).await;
+    assert!(
+        job.prompt
+            .contains("Attempt 1 of this task did not finish: cancelled")
+    );
+
+    // The runner disappears. The Studio notices without any further claim.
+    sqlx::query("UPDATE agent_runs SET lease_expires_at=now() WHERE id=$1")
+        .bind(job.run_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    status(
+        team.call(&job, "tools/search_knowledge", json!({"query":"x"})),
+        401,
+    )
+    .await;
+    let context = format!("/runs/{}/context", job.run_id);
+    let mut seen = Value::Null;
+    for _ in 0..40 {
+        seen = bob.get(&context).await;
+        if seen["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert_eq!(seen["failure_reason"], "time limit reached");
+
+    // The chain ends at five attempts, and only the newest attempt can be retried.
+    run = second;
+    status(retry(bob, &json!({"id":run["retry_of"]})), 409).await;
+    for attempt in 3..=5 {
+        run = ok(retry(bob, &run)).await;
+        assert_eq!(run["attempt"], attempt);
+        let job = team.take(&key).await;
+        ok(team.call(
+            &job,
+            "complete",
+            json!({"success":false,"failure_reason":"harness stopped"}),
+        ))
+        .await;
+    }
+    status(retry(bob, &run), 409).await;
+
+    // A task handed to someone else no longer runs with this agent.
+    let (_, other) = team.agent(bob, json!({"handle":"kelp"}), "Plan kelp").await;
+    let run = bob.post(&format!("/tasks/{other}/runs"), json!({})).await;
+    bob.post(&format!("/runs/{}/cancel", id(&run)), json!({}))
+        .await;
+    ok(bob
+        .req("PATCH", &format!("/tasks/{other}"))
+        .json(&json!({"unassign":true})))
+    .await;
+    status(retry(bob, &run), 404).await;
+    f.finish().await;
+}

@@ -1,3 +1,4 @@
+mod agents;
 mod auth;
 mod changes;
 mod desk;
@@ -113,6 +114,7 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
     sqlx::migrate!().run(&db).await?;
     let key = Key::from(&Sha512::digest(config.session_secret.as_bytes()));
     let wake = events::listen(db.clone());
+    gateway::watch(db.clone());
     let app = App {
         db,
         key,
@@ -130,7 +132,8 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
                 .merge(knowledge::routes())
                 .merge(events::routes())
                 .merge(gateway::human_routes())
-                .merge(changes::routes()),
+                .merge(changes::routes())
+                .merge(agents::routes()),
         )
         .nest("/api/agent/v1", gateway::routes())
         .layer(axum::middleware::from_fn(headers))
