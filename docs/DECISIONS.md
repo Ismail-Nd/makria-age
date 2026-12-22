@@ -135,3 +135,8 @@ Use Git for versioned game files and one Studio database for project metadata. R
 **Status:** Accepted for package A1, 2026-12-22
 **Decision:** AGE signs in with GitHub through the system browser and a loopback redirect bound to a verifier. Sessions are stored in PostgreSQL so sign-out revokes them. Development aliases remain for loopback only.
 **Consequences:** Existing sessions sign in again once after migration 0002. Each authenticated request reads one session row. A team host needs its own GitHub OAuth app.
+
+### Personal runner keys and recorded context
+**Status:** Accepted for package D1, 2026-12-22
+**Decision:** Each member creates a key that claims only their own runs. Studio assembles the task context and records every source with its version. Agent settings are immutable versions, and a run keeps the version it was queued with.
+**Consequences:** `RUNNER_SHARED_SECRET` is only for a trusted single workstation. Each task has at most one unfinished run and at most five attempts per chain.

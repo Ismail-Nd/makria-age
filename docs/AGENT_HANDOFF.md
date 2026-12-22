@@ -132,4 +132,5 @@ Review the actual diff, rerun relevant tests on an integration branch and resolv
 | A1 | In review | [Evidence](validation/A1.md). Needs a real GitHub OAuth app. |
 | B1 | Ready in parallel | Windows workstation required for acceptance. |
 | C1 | Single-computer part in review | [Evidence](validation/C1a.md). Two physical devices still required. |
-| D1 through H1 | Waiting | Follow the dependency column. |
+| D1 | In review | [Evidence](validation/D1.md). Needs a signed-in harness for a live run. |
+| D2 through H1 | Waiting | Follow the dependency column. |
