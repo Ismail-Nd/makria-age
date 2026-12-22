@@ -87,41 +87,47 @@ fn adopt(
             .ok_or("Missing session token")?
             .to_owned(),
     };
-    let account: Value = client
+    let account = client
         .get(&format!("{base}/api/v1/session"))
         .set("cookie", &session.cookie)
         .call()
-        .map_err(|_| OFFLINE)
-        .and_then(|r| {
-            serde_json::from_reader(r.into_reader()).map_err(|_| "Invalid Studio response")
-        })?;
+        .ok()
+        .and_then(|r| serde_json::from_reader::<_, Value>(r.into_reader()).ok());
+    let Some(account) = account else {
+        revoke(&session);
+        return Err(OFFLINE.into());
+    };
     let mut state = SESSION.lock().map_err(|_| "Session unavailable")?;
     if ATTEMPT.load(Ordering::SeqCst) != attempt {
+        drop(state);
+        revoke(&session);
         return Err("Sign-in cancelled.".into());
     }
     *state = Some(session);
     Ok(json!({"id":account["user_id"],"name":account["name"]}))
 }
 
-/// Every sign-in, cancellation and sign-out replaces whatever came before it.
-fn supersede() -> Result<(Option<Session>, u64), String> {
-    let mut state = SESSION.lock().map_err(|_| "Session unavailable")?;
-    let attempt = ATTEMPT.fetch_add(1, Ordering::SeqCst) + 1;
-    Ok((state.take(), attempt))
-}
-
-fn sign_out() -> Result<Value, String> {
-    let (old, _) = supersede()?;
-    if let Some(old) = old {
-        let (client, base) = studio()?;
-        // Local access is already gone. If Studio is offline its copy expires by itself.
+/// If Studio cannot be reached, its copy expires by itself.
+fn revoke(session: &Session) {
+    if let Ok((client, base)) = studio() {
         let _ = client
             .post(&format!("{base}/logout"))
-            .set("cookie", &old.cookie)
-            .set("x-csrf-token", &old.csrf)
+            .set("cookie", &session.cookie)
+            .set("x-csrf-token", &session.csrf)
             .call();
     }
-    Ok(Value::Null)
+}
+
+/// Every sign-in, cancellation and sign-out ends whatever came before it.
+fn supersede() -> Result<u64, String> {
+    let mut state = SESSION.lock().map_err(|_| "Session unavailable")?;
+    let attempt = ATTEMPT.fetch_add(1, Ordering::SeqCst) + 1;
+    let old = state.take();
+    drop(state);
+    if let Some(old) = old {
+        revoke(&old);
+    }
+    Ok(attempt)
 }
 
 fn dev_sign_in(body: &Value) -> Result<Value, String> {
@@ -129,7 +135,7 @@ fn dev_sign_in(body: &Value) -> Result<Value, String> {
         .as_str()
         .ok_or("Enter your local profile name.")?;
     let (client, base) = studio()?;
-    let (_, attempt) = supersede()?;
+    let attempt = supersede()?;
     let response = client
         .get(&format!("{base}/dev/login"))
         .query("user", alias)
@@ -150,7 +156,7 @@ fn browser_sign_in(
     wait: Duration,
 ) -> Result<Value, String> {
     let (client, base) = studio()?;
-    let (_, attempt) = supersede()?;
+    let attempt = supersede()?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -192,12 +198,14 @@ fn browser_sign_in(
             })?;
         adopt(&client, &base, response, attempt)
     });
-    let text = if result.is_ok() {
-        "Signed in. You can close this tab and return to AGE."
-    } else {
-        "Sign-in did not finish. Return to AGE to try again."
+    let text = match &result {
+        Ok(who) => format!(
+            "Signed in as {}. You can close this tab and return to AGE.",
+            who["name"].as_str().unwrap_or_default()
+        ),
+        Err(_) => "Sign-in did not finish. Return to AGE to try again.".into(),
     };
-    reply(&mut browser, "200 OK", text);
+    reply(&mut browser, "200 OK", &text);
     result
 }
 
@@ -232,7 +240,13 @@ fn answer(stream: &mut TcpStream, challenge: &str) -> Option<Result<String, Stri
     if url.path() != "/age" || get("state")? != challenge {
         return None;
     }
-    Some(get("code").ok_or_else(|| "GitHub sign-in was not approved.".into()))
+    Some(get("code").ok_or_else(|| {
+        match get("error").as_deref() {
+            Some("permission_denied") => "GitHub sign-in was not approved.",
+            _ => "Studio could not complete GitHub sign-in. Try again.",
+        }
+        .into()
+    }))
 }
 
 fn reply(stream: &mut TcpStream, status: &str, text: &str) {
@@ -260,9 +274,11 @@ fn request(method: String, path: String, body: Value) -> Result<Value, String> {
     match (method.as_str(), path.as_str()) {
         ("GET", "sign-in") => return sign_in_methods(),
         ("POST", "login") => return dev_sign_in(&body),
-        ("POST", "login/github") => return browser_sign_in(|url| open::that_detached(url), BROWSER_WAIT),
-        // Leaves nothing behind whether it stops a pending sign-in or a session.
-        ("POST", "logout") => return sign_out(),
+        ("POST", "login/github") => {
+            return browser_sign_in(|url| open::that_detached(url), BROWSER_WAIT)
+        }
+        // Also stops a sign-in that is still waiting for the browser.
+        ("POST", "logout") => return supersede().map(|_| Value::Null),
         _ => {}
     }
     if !allowed(&method, &path) {
@@ -396,7 +412,10 @@ mod browser_sign_in_tests {
                         get(&format!("{base}?state=x&code=stolen"), "").status(),
                         404
                     );
-                    get(&format!("{base}?state={challenge}&error=access_denied"), "");
+                    get(
+                        &format!("{base}?state={challenge}&error=permission_denied"),
+                        "",
+                    );
                 });
                 Ok(())
             },

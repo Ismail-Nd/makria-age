@@ -186,7 +186,14 @@ async function openDesk(
         member: "me",
         permissions,
         tasks,
-        members: [{ id: "me", name: "Sam", roles: ["Designer"] }],
+        members: [
+          {
+            id: "me",
+            name: "Sam",
+            roles: ["Designer"],
+            role_ids: ["role-1"],
+          },
+        ],
         roles: [
           { id: "role-1", name: "Designer" },
           { id: "role-2", name: "Reviewer" },
@@ -414,7 +421,7 @@ it("lets an administrator change member roles", async () => {
   expect(requests).toHaveBeenCalledWith("makria_request", {
     path: "projects/game/members/me",
     method: "PATCH",
-    body: { role_ids: ["role-1", "role-2"] },
+    body: { expected: ["role-1"], role_ids: ["role-1", "role-2"] },
   });
 });
 

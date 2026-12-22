@@ -40,7 +40,7 @@ Git moves game commits. A shared Studio service keeps tasks, member lists, revie
 AGE_STUDIO_SSH=studio-host desktop/start.sh
 ```
 
-Replace `studio-host` with your alias. This requires a verified host key, noninteractive SSH authentication and permission to forward to the host’s loopback Studio port. The launcher forwards local port 18181 to the host’s port 8181. Override them with `MAKRIA_DESKTOP_PORT` and `AGE_STUDIO_REMOTE_PORT`. It closes the tunnel on exit and stops if the remote service cannot be reached. Restart the launcher to reconnect after tunnel failure.
+Replace `studio-host` with your alias. This requires a verified host key, noninteractive SSH authentication and permission to forward to the host’s loopback Studio port. The launcher forwards local port 18181 to the host’s port 8181. To sign in with GitHub through the tunnel, set `MAKRIA_DESKTOP_PORT` to the port in the host’s `STUDIO_URL`. Override them with `MAKRIA_DESKTOP_PORT` and `AGE_STUDIO_REMOTE_PORT`. It closes the tunnel on exit and stops if the remote service cannot be reached. Restart the launcher to reconnect after tunnel failure.
 
 Sign in with your own alias and join the project by invitation. The desktop refreshes visible project data every 15 seconds outside dialogs and mutations. This uses the host database. It does not merge separate databases, credentials, private chat histories or uncommitted files. Development aliases are impersonable. Use this mode only on trusted devices with trusted collaborators.
 

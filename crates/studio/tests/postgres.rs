@@ -267,7 +267,12 @@ impl Browser<'_> {
             .unwrap();
         assert_eq!(res.status(), 303);
         // The browser itself never becomes a signed-in Studio session.
-        assert!(!pair(&res).starts_with("studio="));
+        assert!(
+            res.headers()
+                .get_all("set-cookie")
+                .iter()
+                .all(|v| !v.to_str().unwrap().starts_with("studio="))
+        );
         reqwest::Url::parse(&header(&res, "location")).unwrap()
     }
     async fn code(&self, verifier: &str, account: i64) -> String {
@@ -361,17 +366,22 @@ async fn github_members_join_and_outsiders_stay_out() {
 
     // Roles change only by an administrator, and never to leave nobody in charge.
     let member = |m: &Value| format!("{p}/members/{}", m.as_str().unwrap());
-    let set = |who: &Session, m: &Value, roles: Value| {
+    let set = |who: &Session, m: &Value, expected: Value, roles: Value| {
         who.req("PATCH", &member(m))
-            .json(&json!({"role_ids":roles}))
+            .json(&json!({"expected":expected,"role_ids":roles}))
     };
+    let (director, contributor) = (json!([role("Director")]), json!([role("Contributor")]));
     let (mine, theirs) = (
         owner.get(&format!("{p}/desk")).await["member"].clone(),
         &joined["id"],
     );
     status(invite(&mate, &role("Contributor")), 403).await;
-    status(set(&mate, theirs, json!([role("Director")])), 403).await;
-    status(set(&outsider, theirs, json!([])), 404).await;
+    status(
+        set(&mate, theirs, contributor.clone(), director.clone()),
+        403,
+    )
+    .await;
+    status(set(&outsider, theirs, contributor.clone(), json!([])), 404).await;
     status(
         mate.req(
             "PATCH",
@@ -381,7 +391,11 @@ async fn github_members_join_and_outsiders_stay_out() {
         403,
     )
     .await;
-    status(set(&owner, &mine, json!([role("Contributor")])), 409).await;
+    status(
+        set(&owner, &mine, director.clone(), contributor.clone()),
+        409,
+    )
+    .await;
     let foreign = outsider
         .post("/projects", json!({"name":"Elsewhere"}))
         .await;
@@ -389,11 +403,16 @@ async fn github_members_join_and_outsiders_stay_out() {
         .get(&format!("/projects/{}/roles", id(&foreign)))
         .await[0]["id"]
         .clone();
-    status(set(&owner, theirs, json!([foreign])), 404).await;
+    status(
+        set(&owner, theirs, contributor.clone(), json!([foreign])),
+        404,
+    )
+    .await;
     status(
         set(
             &owner,
             theirs,
+            contributor.clone(),
             json!([role("Contributor"), role("Contributor")]),
         ),
         404,
@@ -403,9 +422,25 @@ async fn github_members_join_and_outsiders_stay_out() {
         mate.get(&format!("{p}/desk")).await["permissions"],
         desk["permissions"]
     );
-    ok(set(&owner, theirs, json!([role("Director")]))).await;
-    ok(set(&mate, &mine, json!([]))).await;
-    status(set(&owner, theirs, json!([])), 403).await;
+    ok(set(&owner, theirs, contributor.clone(), director.clone())).await;
+    // Somebody working from an outdated screen cannot undo that change.
+    status(set(&owner, theirs, contributor.clone(), json!([])), 409).await;
+
+    // Demotion also disarms invitations made while in charge.
+    let kept = ok(invite(&mate, &role("Director"))).await;
+    ok(set(&owner, theirs, director.clone(), contributor.clone())).await;
+    status(outsider.req("POST", &accept(&kept)), 404).await;
+    status(outsider.req("GET", &format!("{p}/desk")), 404).await;
+
+    // A role deleted after the invitation was made is not a membership conflict.
+    let gone = owner
+        .post(&format!("{p}/roles"), json!({"name":"Guest"}))
+        .await;
+    let stale = ok(invite(&owner, &gone["id"])).await;
+    ok(owner.req("DELETE", &format!("{p}/roles/{}", id(&gone)))).await;
+    status(outsider.req("POST", &accept(&stale)), 404).await;
+    let good = ok(invite(&owner, &role("Contributor"))).await;
+    outsider.post(&accept(&good), json!({})).await;
     fixture.finish().await;
 }
 

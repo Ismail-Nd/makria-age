@@ -36,7 +36,12 @@ import {
 } from "../../shared/ui/icons";
 
 type Project = { id: string; name: string; description: string };
-type Person = { id: string; name: string; roles: string[] };
+type Person = {
+  id: string;
+  name: string;
+  roles: string[];
+  role_ids: string[];
+};
 type Agent = { id: string; handle: string; owner: string };
 type Task = {
   id: string;
@@ -458,7 +463,10 @@ function TeamWorkspace({
     if (modal === "Member roles" && person)
       return void mutate(
         prefix + "members/" + person.id,
-        { role_ids: new FormData(e.currentTarget).getAll("role_ids") },
+        {
+          expected: person.role_ids,
+          role_ids: new FormData(e.currentTarget).getAll("role_ids"),
+        },
         "PATCH",
       );
     if (modal === "Invite teammate")
@@ -1311,7 +1319,7 @@ function TeamWorkspace({
                       type="checkbox"
                       name="role_ids"
                       value={r.id}
-                      defaultChecked={person?.roles.includes(r.name)}
+                      defaultChecked={person?.role_ids.includes(r.id)}
                     />{" "}
                     {r.name}
                   </label>

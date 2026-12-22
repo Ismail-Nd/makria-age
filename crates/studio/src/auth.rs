@@ -266,10 +266,17 @@ async fn callback(
         let to = format!("http://127.0.0.1:{port}/age?state={challenge}&{key}={value}");
         (jar, Redirect::to(&to)).into_response()
     };
-    let id = match id {
-        Ok(id) => id,
-        Err(e) => return Ok(back("error", e.1)),
+    let code = match id {
+        Ok(id) => desktop_code(&a, id, challenge).await,
+        Err(e) => Err(e),
     };
+    Ok(match code {
+        Ok(code) => back("code", &code),
+        Err(e) => back("error", e.1),
+    })
+}
+
+async fn desktop_code(a: &App, id: Uuid, challenge: &str) -> ResultApi<String> {
     let code = token();
     sqlx::query("DELETE FROM desktop_logins WHERE expires_at<=now()")
         .execute(&a.db)
@@ -282,7 +289,7 @@ async fn callback(
     .bind(id)
     .execute(&a.db)
     .await?;
-    Ok(back("code", &code))
+    Ok(code)
 }
 
 #[derive(Deserialize)]
