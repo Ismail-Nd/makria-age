@@ -7,17 +7,19 @@ pub async fn snapshot(State(app): State<App>, h: Human, Path(id): Path<Uuid>) ->
         "SELECT jsonb_build_object(
         'game_repo',(SELECT game_repo FROM projects WHERE id=$1),
         'tasks',ARRAY(SELECT to_jsonb(t)||jsonb_build_object('dependencies',ARRAY(
-            SELECT depends_on_task_id FROM task_dependencies WHERE task_id=t.id))
+            SELECT depends_on_task_id FROM task_dependencies WHERE task_id=t.id),
+            'documents',ARRAY(SELECT artifact_id FROM task_documents WHERE task_id=t.id))
             FROM tasks t WHERE project_id=$1 ORDER BY priority DESC,created_at DESC),
-        'agents',ARRAY(SELECT jsonb_build_object('id',id,'handle',handle,'owner',owner_member_id)
-            FROM agents WHERE project_id=$1 AND status='active' ORDER BY handle),
+        'agents',ARRAY(SELECT jsonb_build_object('id',id,'handle',handle,'owner',owner_member_id,'status',status)
+            FROM agents WHERE project_id=$1 ORDER BY handle),
         'members',ARRAY(SELECT jsonb_build_object('id',m.id,'name',u.name,
             'role_ids',ARRAY(SELECT role_id FROM member_roles WHERE member_id=m.id),'roles',ARRAY(
             SELECT r.name FROM member_roles mr JOIN roles r ON r.id=mr.role_id WHERE mr.member_id=m.id))
             FROM project_members m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.status='active' ORDER BY u.name),
         'roles',ARRAY(SELECT jsonb_build_object('id',id,'name',name) FROM roles WHERE project_id=$1 ORDER BY name),
         'runs',ARRAY(SELECT jsonb_build_object('id',r.id,'title',t.title,'agent',a.handle,'owner',a.owner_member_id,
-            'status',r.status,'question',r.question,'summary',coalesce(r.summary,r.failure_reason),'task',r.task_id)
+            'status',r.status,'question',r.question,'summary',coalesce(r.summary,r.failure_reason),'task',r.task_id,
+            'attempt',r.attempt,'retried',EXISTS(SELECT FROM agent_runs n WHERE n.retry_of=r.id))
             FROM agent_runs r JOIN agents a ON a.id=r.agent_id JOIN tasks t ON t.id=r.task_id
             WHERE r.project_id=$1 ORDER BY r.created_at DESC LIMIT 50),
         'docs',ARRAY(SELECT jsonb_build_object('id',a.id,'title',a.title,'key',a.key,'kind',a.type,

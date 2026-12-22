@@ -6,6 +6,13 @@ import {
 } from "../../shared/ui/SearchableSelect";
 import { useGameRepository } from "../../age/useGameRepository";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
+import {
+  AgentFields,
+  agentSettings,
+  RunContextView,
+  type AgentConfig,
+  type RunContext,
+} from "../../age/PersonalAgent";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
 import {
@@ -42,7 +49,7 @@ type Person = {
   roles: string[];
   role_ids: string[];
 };
-type Agent = { id: string; handle: string; owner: string };
+type Agent = { id: string; handle: string; owner: string; status: string };
 type Task = {
   id: string;
   key: string;
@@ -52,6 +59,7 @@ type Task = {
   assignee_agent_id: string | null;
   assignee_member_id: string | null;
   dependencies: string[];
+  documents: string[];
 };
 type Doc = {
   id: string;
@@ -73,6 +81,8 @@ type Run = {
   question: string;
   summary: string;
   task: string;
+  attempt: number;
+  retried: boolean;
 };
 type Desk = {
   game_repo?: string | null;
@@ -263,7 +273,9 @@ function TeamWorkspace({
     [token, setToken] = useState("");
   const [person, setPerson] = useState<Person>();
   const [run, setRun] = useState<Run>(),
-    [events, setEvents] = useState<RecordItem[]>([]);
+    [events, setEvents] = useState<RecordItem[]>([]),
+    [context, setContext] = useState<RunContext>();
+  const [agent, setAgent] = useState<AgentConfig>();
   const [lastSync, setLastSync] = useState<Date>();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -320,6 +332,8 @@ function TeamWorkspace({
     setModal("");
     setToken("");
     setEvents([]);
+    setContext(undefined);
+    setAgent(undefined);
     setQuery("");
     setLastSync(undefined);
   }
@@ -478,9 +492,26 @@ function TeamWorkspace({
       });
     if (modal === "Personal agent")
       return void mutate(prefix + "agents", {
-        ...values,
-        harness_preference: ["codex"],
+        handle: values.handle,
+        ...agentSettings(new FormData(e.currentTarget)),
       });
+    if (modal === "Agent settings" && agent)
+      return void mutate(
+        "agents/" + agent.id,
+        {
+          expected_version: agent.version,
+          status: values.agent_status,
+          ...agentSettings(new FormData(e.currentTarget)),
+        },
+        "PATCH",
+      );
+    if (modal === "Connect runner")
+      return void perform(async () => {
+        const { key } = await api<{ key: string }>(prefix + "runner-key", {});
+        setToken(key);
+      });
+    if (modal === "Add document" && task)
+      return void mutate("tasks/" + task.id + "/documents", values);
     if (modal === "New document")
       return void mutate(prefix + "artifacts", values);
     if (modal === "Revise document" && doc)
@@ -514,10 +545,20 @@ function TeamWorkspace({
   }
   function history(r: Run) {
     void perform(async () => {
-      const rows = await api<RecordItem[]>("runs/" + r.id + "/events");
+      const [rows, source] = await Promise.all([
+        api<RecordItem[]>("runs/" + r.id + "/events"),
+        api<RunContext>("runs/" + r.id + "/context"),
+      ]);
       setEvents(rows);
+      setContext(source);
       setRun(r);
       show("Run history");
+    });
+  }
+  function configure(id: string) {
+    void perform(async () => {
+      setAgent(await api<AgentConfig>("agents/" + id));
+      show("Agent settings");
     });
   }
   const tasks = (rows: Task[]) =>
@@ -542,7 +583,10 @@ function TeamWorkspace({
           <Status value={t.status} />
           {can("agent.run.own") &&
             desk?.agents.some(
-              (a) => a.id === t.assignee_agent_id && a.owner === desk.member,
+              (a) =>
+                a.id === t.assignee_agent_id &&
+                a.owner === desk.member &&
+                a.status === "active",
             ) &&
             !["done", "cancelled"].includes(t.status) && (
               <button
@@ -579,7 +623,10 @@ function TeamWorkspace({
       <Bot />
       <div className="mk-item">
         <strong>{r.title}</strong>
-        <span>@{r.agent}</span>
+        <span>
+          @{r.agent}
+          {r.attempt > 1 && ` · Attempt ${r.attempt}`}
+        </span>
       </div>
       <Status value={r.status} />
       <button
@@ -1007,6 +1054,14 @@ function TeamWorkspace({
                           Personal agent
                         </button>
                       )}
+                      {can("agent.run.own") && (
+                        <button
+                          className="age-button"
+                          onClick={() => show("Connect runner")}
+                        >
+                          Connect runner
+                        </button>
+                      )}
                       {can("member.invite") && (
                         <button
                           className="age-button"
@@ -1053,8 +1108,24 @@ function TeamWorkspace({
                                 <Bot />
                                 <div className="mk-item">
                                   <strong>@{a.handle}</strong>
-                                  <span>{who(a.owner)}</span>
+                                  <span>
+                                    {who(a.owner)}
+                                    {a.status !== "active" &&
+                                      " · " + label(a.status)}
+                                  </span>
                                 </div>
+                                {a.owner === desk.member &&
+                                  can("agent.configure.own") && (
+                                    <button
+                                      className="age-button"
+                                      data-variant="ghost"
+                                      aria-label={"Settings for @" + a.handle}
+                                      disabled={busy}
+                                      onClick={() => configure(a.id)}
+                                    >
+                                      Settings
+                                    </button>
+                                  )}
                               </div>
                             ))
                           ) : (
@@ -1303,17 +1374,62 @@ function TeamWorkspace({
                     maxLength={64}
                   />
                 </label>
-                <label className="mk-field">
-                  Instructions
-                  <textarea className="age-field" name="instructions" />
-                </label>
+                <AgentFields />
               </>
+            )}
+            {modal === "Agent settings" && agent && (
+              <>
+                <strong>@{agent.handle}</strong>
+                <AgentFields agent={agent} />
+              </>
+            )}
+            {modal === "Connect runner" &&
+              (token ? (
+                <>
+                  <label className="mk-field">
+                    Runner key, shown once
+                    <input
+                      className="age-field"
+                      readOnly
+                      value={token}
+                      onFocus={(e) => e.target.select()}
+                    />
+                  </label>
+                  <p>
+                    On the computer where your coding agent is signed in, run
+                    this and paste the key when it waits for input.
+                  </p>
+                  <pre>
+                    {
+                      "read -rs AGE_RUNNER_KEY && export AGE_RUNNER_KEY\ntarget/debug/makria-runner"
+                    }
+                  </pre>
+                </>
+              ) : (
+                <p>
+                  Create a key that lets one computer run your queued tasks. A
+                  new key replaces your previous one.
+                </p>
+              ))}
+            {modal === "Add document" && (
+              <FormSelect
+                name="artifact_id"
+                label="Document"
+                requiredMessage="Choose a document."
+                options={Object.entries(
+                  Object.fromEntries(
+                    desk?.docs
+                      .filter((d) => !task?.documents.includes(d.id))
+                      .map((d) => [d.id, d.key + " " + d.title]) ?? [],
+                  ),
+                ).map(([value, label]) => ({ value, label }))}
+              />
             )}
             {modal === "Member roles" && (
               <>
                 <p>{person?.name}</p>
                 {desk?.roles.map((r) => (
-                  <label key={r.id}>
+                  <label key={r.id} className="mk-actions">
                     <input
                       className="age-field mk-check"
                       type="checkbox"
@@ -1401,13 +1517,53 @@ function TeamWorkspace({
                         value: "member:" + m.id,
                         label: m.name,
                       })) ?? []),
-                      ...(desk?.agents.map((a) => ({
-                        value: "agent:" + a.id,
-                        label: "@" + a.handle,
-                      })) ?? []),
+                      ...(desk?.agents
+                        .filter(
+                          (a) =>
+                            a.status === "active" ||
+                            a.id === task?.assignee_agent_id,
+                        )
+                        .map((a) => ({
+                          value: "agent:" + a.id,
+                          label: "@" + a.handle,
+                        })) ?? []),
                     ]}
                   />
                 </div>
+                {task && !!task.documents.length && (
+                  <div className="mk-field">
+                    <span>Documents for the agent</span>
+                    <div className="mk-list">
+                      {task.documents.map((d) => {
+                        const title =
+                          desk?.docs.find((x) => x.id === d)?.title ?? d;
+                        return (
+                          <div className="mk-row" key={d}>
+                            <span className="mk-item">{title}</span>
+                            {can("task.create") && (
+                              <button
+                                className="age-button"
+                                data-variant="ghost"
+                                type="button"
+                                aria-label={"Remove " + title}
+                                disabled={busy}
+                                onClick={() =>
+                                  void mutate(
+                                    "tasks/" + task.id + "/documents/" + d,
+                                    {},
+                                    "DELETE",
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </>
             )}
             {modal === "Add dependency" && (
@@ -1483,7 +1639,7 @@ function TeamWorkspace({
                 {run.owner === desk?.member && run.status === "queued" && (
                   <>
                     <p>Run your oldest queued task in a configured terminal.</p>
-                    <pre>target/debug/makria-runner --owner {run.owner}</pre>
+                    <pre>target/debug/makria-runner</pre>
                   </>
                 )}
                 {run.status === "awaiting_input" &&
@@ -1493,6 +1649,7 @@ function TeamWorkspace({
                       <input className="age-field" name="answer" required />
                     </label>
                   )}
+                {context && <RunContextView context={context} />}
                 {events.map((e) => (
                   <div key={e.seq}>
                     <small className="age-section-label">
@@ -1505,6 +1662,33 @@ function TeamWorkspace({
             )}
             {errorBox}
             <footer className="mk-actions mk-end">
+              {modal === "Run history" &&
+                run &&
+                ["failed", "cancelled"].includes(run.status) &&
+                !run.retried &&
+                run.owner === desk?.member &&
+                can("agent.run.own") && (
+                  <button
+                    className="age-button"
+                    data-size="form"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void mutate("runs/" + run.id + "/retry", {})}
+                  >
+                    Retry
+                  </button>
+                )}
+              {modal === "Task details" && task && can("task.create") && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => show("Add document", task)}
+                >
+                  Add document
+                </button>
+              )}
               {modal === "Task details" && task && can("task.create") && (
                 <button
                   className="age-button"
@@ -1529,11 +1713,13 @@ function TeamWorkspace({
                   >
                     {busy
                       ? "Saving…"
-                      : modal === "Invite teammate"
-                        ? "Create invitation"
-                        : modal === "Join project"
-                          ? "Join"
-                          : "Save"}
+                      : modal === "Connect runner"
+                        ? "Create key"
+                        : modal === "Invite teammate"
+                          ? "Create invitation"
+                          : modal === "Join project"
+                            ? "Join"
+                            : "Save"}
                   </button>
                 )}
             </footer>

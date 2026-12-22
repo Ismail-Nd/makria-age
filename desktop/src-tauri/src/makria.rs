@@ -33,22 +33,28 @@ fn allowed(method: &str, path: &str) -> bool {
     matches!(
         (method, path.split('/').collect::<Vec<_>>().as_slice()),
         ("GET" | "POST", ["projects"])
-            | ("GET", ["projects", _, "desk"] | ["runs", _, "events"])
+            | (
+                "GET",
+                ["projects", _, "desk"] | ["runs", _, "events" | "context"] | ["agents", _]
+            )
+            | ("DELETE", ["tasks", _, "documents", _])
             | (
                 "POST",
                 [
                     "projects",
                     _,
-                    "tasks" | "agents" | "invitations" | "artifacts"
+                    "tasks" | "agents" | "invitations" | "artifacts" | "runner-key"
                 ] | ["invitations", _, "accept"]
-                    | ["tasks", _, "runs" | "dependencies"]
-                    | ["runs", _, "answer"]
+                    | ["tasks", _, "runs" | "dependencies" | "documents"]
+                    | ["runs", _, "answer" | "retry"]
                     | ["artifacts", _, "versions"]
                     | ["artifacts", _, "versions", _, "approve" | "reject"]
             )
             | (
                 "PATCH",
-                ["tasks", _] | ["projects", _, "repository"] | ["projects", _, "members", _]
+                ["tasks" | "agents", _]
+                    | ["projects", _, "repository"]
+                    | ["projects", _, "members", _]
             )
     )
 }
@@ -312,8 +318,14 @@ pub(crate) fn request(method: String, path: String, body: Value) -> Result<Value
         Err(ureq::Error::Status(409, _)) if path.starts_with("invitations/") => {
             return Err("You already belong to this project.".into())
         }
-        Err(ureq::Error::Status(409, _)) => {
-            return Err("This change conflicts with project data. Refresh and try again.".into())
+        Err(ureq::Error::Status(409, r)) => {
+            let body: Value = serde_json::from_reader(r.into_reader()).unwrap_or_default();
+            return Err(match body["error"]["code"].as_str() {
+                Some("task_already_running") => "This task already has a run in progress.",
+                Some("attempt_limit") => "This run was retried the maximum number of times.",
+                _ => "This change conflicts with project data. Refresh and try again.",
+            }
+            .into());
         }
         Err(ureq::Error::Transport(_)) => return Err(OFFLINE.into()),
         _ => return Err("Studio rejected the request. Check your changes.".into()),
@@ -360,6 +372,11 @@ mod tests {
             assert!(!allowed("GET", path));
         }
         assert!(!allowed("DELETE", "projects"));
+        assert!(allowed("GET", "agents/abc") && allowed("PATCH", "agents/abc"));
+        assert!(allowed("GET", "runs/abc/context") && allowed("POST", "runs/abc/retry"));
+        assert!(allowed("POST", "projects/abc/runner-key"));
+        assert!(allowed("DELETE", "tasks/abc/documents/def"));
+        assert!(!allowed("DELETE", "tasks/abc") && !allowed("DELETE", "agents/abc"));
     }
 }
 
