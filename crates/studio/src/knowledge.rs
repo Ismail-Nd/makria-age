@@ -196,6 +196,32 @@ pub async fn append(
     Ok(v)
 }
 
+/// Whether the work that ends in this version started from what is approved now.
+const CURRENT: &str = "WITH RECURSIVE line(id,base) AS (
+        SELECT id,base_version_id FROM artifact_versions WHERE artifact_id=$1 AND version=$2
+        UNION SELECT v.id,v.base_version_id FROM artifact_versions v JOIN line l ON v.id=l.base)
+    SELECT a.current_approved_version_id IS NULL OR EXISTS(SELECT FROM line WHERE id=a.current_approved_version_id)
+    FROM artifacts a WHERE a.id=$1";
+const STALE: Error = Error(StatusCode::CONFLICT, "stale_version");
+
+/// An agent has to name the version it edited, and that version must still be current.
+pub async fn current(p: &mut Project, id: Uuid, base: Option<i32>) -> ResultApi<()> {
+    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE a.project_id=$1 AND a.id=$2)")
+        .bind(p.id)
+        .bind(id)
+        .fetch_one(&mut *p.tx)
+        .await?;
+    if !known {
+        return Ok(());
+    }
+    let fresh: bool = sqlx::query_scalar(CURRENT)
+        .bind(id)
+        .bind(base.ok_or(INVALID)?)
+        .fetch_one(&mut *p.tx)
+        .await?;
+    if fresh { Ok(()) } else { Err(STALE) }
+}
+
 async fn versions(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultApi {
     let mut p = access(&a, h, id, false).await?;
     Ok(Json(json!(
@@ -272,6 +298,14 @@ async fn decide(
         }
         "approve" if current == "proposed" => {
             approval(&p.permissions, kind, p.member, row.get("owner_member_id"))?;
+            let fresh: bool = sqlx::query_scalar(CURRENT)
+                .bind(id)
+                .bind(n)
+                .fetch_one(&mut *p.tx)
+                .await?;
+            if !fresh {
+                return Err(STALE);
+            }
             sqlx::query(
             "UPDATE artifact_versions SET status='superseded' WHERE project_id=$1 AND artifact_id=$2
              AND status='approved'",

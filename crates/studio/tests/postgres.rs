@@ -610,6 +610,17 @@ async fn studio_workflow() {
         .await;
     }
     assert_eq!(before, alice.get(&feed).await);
+    refused(
+        alice
+            .req("POST", &format!("/tasks/{}/runs", id(&t)))
+            .json(&json!({})),
+        "task_blocked",
+    )
+    .await;
+    ok(alice
+        .req("PATCH", &format!("/tasks/{}", id(&d)))
+        .json(&json!({"status":"done"})))
+    .await;
     let r = alice
         .post(&format!("/tasks/{}/runs", id(&t)), json!({}))
         .await;
@@ -744,7 +755,7 @@ async fn studio_workflow() {
         .await
         .unwrap();
     let changed = ok(alice
-        .req("PATCH", &format!("/tasks/{}", id(&d)))
+        .req("PATCH", &format!("/tasks/{}", id(&e)))
         .json(&json!({"status":"done"})))
     .await;
     assert_eq!(changed["status"], "done");
@@ -1306,6 +1317,11 @@ async fn personal_agents_stay_with_their_owner() {
     )
     .await;
 
+    ok(alice
+        .req("PATCH", &format!("/tasks/{coast}"))
+        .json(&json!({"status":"done"})))
+    .await;
+
     // A queued run keeps the configuration it was queued with.
     status(
         bob.req("POST", &format!("/tasks/{coast}/runs"))
@@ -1542,5 +1558,347 @@ async fn runs_can_be_cancelled_retried_and_time_out() {
         .json(&json!({"unassign":true})))
     .await;
     status(retry(bob, &run), 404).await;
+    f.finish().await;
+}
+
+/// Wait until every event so far has been handled.
+async fn handled(f: &Fixture) {
+    for _ in 0..80 {
+        let behind: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM projects p JOIN events e ON e.project_id=p.id AND e.id>p.dispatched)",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        if !behind {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    panic!("events were not handled");
+}
+
+async fn refused(req: RequestBuilder, code: &str) {
+    let res = req.send().await.unwrap();
+    assert_eq!(res.status(), 409, "{}", res.url());
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], code);
+}
+
+#[tokio::test]
+async fn a_dependency_is_handed_over_between_agents() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (alice, bob) = (&team.alice, &team.bob);
+    let subscribed = json!({"handle":"tide","subscriptions":["task.ready"]});
+    status(
+        alice
+            .req("POST", &format!("{}/agents", team.p))
+            .json(&json!({"handle":"x","subscriptions":["everything"]})),
+        400,
+    )
+    .await;
+    let (_, build) = team.agent(alice, subscribed, "Build the pier").await;
+    team.agent(bob, json!({"handle":"reef"}), "Something else")
+        .await;
+    let (alices, bobs) = (team.key(alice).await, team.key(bob).await);
+    alice.post(&format!("/tasks/{build}/runs"), json!({})).await;
+    let job = team.take(&alices).await;
+
+    // The agent asks. Only the person whose agent was asked can answer.
+    let need = json!({"to_agent":"reef","title":"Pier dimensions","needs":"Length and height"});
+    let ask = |body: &Value| team.call(&job, "tools/request_dependency", body.clone());
+    let request = ok(ask(&need)).await;
+    status(ask(&need), 409).await;
+    status(
+        ask(&json!({"to_agent":"tide","title":"Me","needs":"x"})),
+        400,
+    )
+    .await;
+    status(
+        ask(&json!({"to_agent":"nobody","title":"x","needs":"x"})),
+        404,
+    )
+    .await;
+    let desk = bob.get(&format!("{}/desk", team.p)).await;
+    assert_eq!(desk["requests"][0]["id"], request["id"]);
+    let accept = format!("/dependency-requests/{}/accept", id(&request));
+    status(alice.req("POST", &accept).json(&json!({})), 403).await;
+    // Accepting with the waiting task itself would close a circle.
+    status(
+        bob.req("POST", &accept).json(&json!({"task_id":build})),
+        409,
+    )
+    .await;
+    let accepted = bob.post(&accept, json!({})).await;
+    status(bob.req("POST", &accept).json(&json!({})), 409).await;
+    let provide = accepted["task_id"].as_str().unwrap().to_owned();
+    status(
+        bob.req("POST", &format!("/tasks/{provide}/dependencies"))
+            .json(&json!({"depends_on_task_id":build})),
+        409,
+    )
+    .await;
+    ok(team.call(
+        &job,
+        "complete",
+        json!({"success":true,"summary":"Need dimensions"}),
+    ))
+    .await;
+    // Nothing starts before the dependency is done.
+    refused(
+        alice
+            .req("POST", &format!("/tasks/{build}/runs"))
+            .json(&json!({})),
+        "task_blocked",
+    )
+    .await;
+
+    // Bob's agent delivers a document, a different person approves it, Bob finishes the task.
+    bob.post(&format!("/tasks/{provide}/runs"), json!({})).await;
+    let job = team.take(&bobs).await;
+    assert!(job.prompt.contains("Length and height"));
+    let made = ok(team.call(
+        &job,
+        "tools/propose_artifact_version",
+        json!({"new_artifact":{"artifact_type":"note","key":"PIER-1","title":"Pier size"},
+            "content_md":"40 m by 6 m","rationale":"Requested"}),
+    ))
+    .await;
+    ok(team.call(
+        &job,
+        "complete",
+        json!({"success":true,"summary":"Measured the pier"}),
+    ))
+    .await;
+    let document = made["artifact_id"].as_str().unwrap();
+    alice
+        .post(
+            &format!("/artifacts/{document}/versions/1/approve"),
+            json!({}),
+        )
+        .await;
+    let runs = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM agent_runs WHERE task_id=$1::uuid")
+            .bind(&build)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap()
+    };
+    handled(&f).await;
+    assert_eq!(runs().await, 1);
+    let done = |status: &str| {
+        bob.req("PATCH", &format!("/tasks/{provide}"))
+            .json(&json!({"status":status}))
+    };
+    ok(done("done")).await;
+    // Finishing it twice, and handling every event again, start nothing more.
+    ok(done("done")).await;
+    handled(&f).await;
+    assert_eq!(runs().await, 2);
+    let replay = async || {
+        sqlx::query("UPDATE projects SET dispatched=0")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        handled(&f).await;
+    };
+    replay().await;
+    assert_eq!(runs().await, 2);
+
+    let job = team.take(&alices).await;
+    for part in ["Measured the pier", "PIER-1 Pier size, version 1", document] {
+        assert!(job.prompt.contains(part), "{part}: {}", job.prompt);
+    }
+    ok(team.call(&job, "complete", json!({"success":true}))).await;
+    // The finished run already had the result.
+    replay().await;
+    // A second event for the same finished work changes nothing either.
+    sqlx::query(
+        "INSERT INTO events(project_id,type,actor_type,entity_type,entity_id,payload)
+         SELECT project_id,type,actor_type,entity_type,entity_id,payload FROM events WHERE type='task.completed'",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    replay().await;
+    assert_eq!(runs().await, 2);
+
+    // Reopened work holds back a run that was already queued.
+    alice.post(&format!("/tasks/{build}/runs"), json!({})).await;
+    ok(done("in_progress")).await;
+    status(team.claim(&alices), 204).await;
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn stale_document_work_is_refused() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (alice, bob) = (&team.alice, &team.bob);
+    let doc = alice
+        .post(
+            &format!("{}/artifacts", team.p),
+            json!({"artifact_type":"note","key":"SEA-1","title":"Sea level","content_md":"One"}),
+        )
+        .await;
+    let doc = doc["artifact"]["id"]
+        .as_str()
+        .or(doc["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let decide = |who: &Session, n: i32, action: &str| {
+        who.req("POST", &format!("/artifacts/{doc}/versions/{n}/{action}"))
+            .json(&json!({}))
+    };
+    let versions = alice.get(&format!("/artifacts/{doc}/versions")).await;
+    if versions[0]["status"] == "draft" {
+        ok(decide(alice, 1, "propose")).await;
+    }
+    ok(decide(bob, 1, "approve")).await;
+
+    let (_, task) = team
+        .agent(
+            alice,
+            json!({"handle":"tide","subscriptions":["document.changed"]}),
+            "Use the sea level",
+        )
+        .await;
+    alice
+        .post(
+            &format!("/tasks/{task}/documents"),
+            json!({"artifact_id":doc}),
+        )
+        .await;
+    alice.post(&format!("/tasks/{task}/runs"), json!({})).await;
+    let job = team.take(&team.key(alice).await).await;
+    let propose = |base: Option<i32>| {
+        team.call(
+            &job,
+            "tools/propose_artifact_version",
+            json!({"artifact_id":doc,"base_version":base,"content_md":"Agent text","rationale":"r"}),
+        )
+    };
+    status(propose(None), 400).await;
+    ok(propose(Some(1))).await;
+
+    // Bob's edit from the same version is approved first.
+    alice
+        .post(
+            &format!("/artifacts/{doc}/versions"),
+            json!({"content_md":"Two","base_version":1,"status":"proposed"}),
+        )
+        .await;
+    ok(decide(bob, 3, "approve")).await;
+    refused(decide(bob, 2, "approve"), "stale_version").await;
+    refused(propose(Some(1)), "stale_version").await;
+    // An edit of the outdated proposal is just as outdated. One of the approved text is not.
+    refused(propose(Some(2)), "stale_version").await;
+    ok(propose(Some(3))).await;
+
+    // The owner hears once that the run used an older version.
+    let notices = async || alice.get(&format!("{}/desk", team.p)).await["notices"].clone();
+    handled(&f).await;
+    sqlx::query("UPDATE projects SET dispatched=0")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    handled(&f).await;
+    let seen = notices().await;
+    assert_eq!(seen.as_array().unwrap().len(), 1, "{seen}");
+    assert_eq!(seen[0]["task"], json!(task));
+    let dismiss = format!("/notices/{}/dismiss", id(&seen[0]));
+    status(bob.req("POST", &dismiss).json(&json!({})), 404).await;
+    alice.post(&dismiss, json!({})).await;
+    assert_eq!(notices().await, json!([]));
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn people_keep_agent_conversations_under_control() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (alice, bob) = (&team.alice, &team.bob);
+    let (_, task) = team
+        .agent(alice, json!({"handle":"tide"}), "Talk about waves")
+        .await;
+    let (_, other) = team.agent(bob, json!({"handle":"reef"}), "Listen").await;
+    alice.post(&format!("/tasks/{task}/runs"), json!({})).await;
+    let job = team.take(&team.key(alice).await).await;
+    let say = |body: &str| {
+        team.call(
+            &job,
+            "tools/post_message",
+            json!({"type":"request_info","to_agent":"reef","body":body}),
+        )
+    };
+    for n in 0..10 {
+        ok(say(&format!("wave {n}"))).await;
+    }
+    refused(say("one more"), "discussion_needs_a_person").await;
+    let mine = async || -> Value {
+        let desk = alice.get(&format!("{}/desk", team.p)).await;
+        let tasks = desk["tasks"].as_array().unwrap().clone();
+        tasks.into_iter().find(|t| t["id"] == json!(task)).unwrap()
+    };
+    assert_eq!(mine().await["needs_person"], true);
+    // Messages never start another agent.
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs WHERE task_id=$1::uuid")
+        .bind(&other)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 0);
+
+    // A person joins, then closes the discussion.
+    let comments = format!("/tasks/{task}/comments");
+    bob.post(&comments, json!({"body":"Keep it short"})).await;
+    assert_eq!(mine().await["needs_person"], false);
+    ok(say("short")).await;
+    let moderate = |closed: bool| {
+        alice
+            .req("PATCH", &format!("/tasks/{task}/discussion"))
+            .json(&json!({"closed":closed}))
+    };
+    ok(moderate(true)).await;
+    refused(say("still here"), "discussion_closed").await;
+    bob.post(&comments, json!({"body":"People can still write"}))
+        .await;
+    let thread = alice.get(&comments).await;
+    assert_eq!(thread.as_array().unwrap().len(), 13);
+    assert_eq!(thread[12]["human"], true);
+    status(bob.req("POST", &comments).json(&json!({"body":" "})), 400).await;
+    let mallory = Session::login(&f.http, &f.root, "mallory").await;
+    status(mallory.req("GET", &comments), 404).await;
+
+    // A question waits for the owner and nobody else.
+    ok(team.call(&job, "tools/ask_owner", json!({"question":"Blue?"}))).await;
+    status(say("while waiting"), 409).await;
+    let answer = format!("/runs/{}/answer", job.run_id);
+    status(bob.req("POST", &answer).json(&json!({"answer":"No"})), 404).await;
+    alice.post(&answer, json!({"answer":"Yes"})).await;
+    ok(team.call(&job, "tools/ask_owner", json!({"question":"Sure?"}))).await;
+    // A harness that stops while it waits can report that.
+    ok(team.call(
+        &job,
+        "complete",
+        json!({"success":false,"failure_reason":"harness stopped"}),
+    ))
+    .await;
+
+    // The other agent reads its messages at its next run, once.
+    let key = team.key(bob).await;
+    for expected in [true, false] {
+        bob.post(&format!("/tasks/{other}/runs"), json!({})).await;
+        let job = team.take(&key).await;
+        assert_eq!(job.prompt.contains("wave 0"), expected);
+        ok(team.call(&job, "complete", json!({"success":true}))).await;
+    }
     f.finish().await;
 }

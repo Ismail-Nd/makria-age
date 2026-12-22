@@ -4,7 +4,9 @@
 
 use std::future::Future;
 
-use contracts::{AgentMessage, AskOwner, ProposeArtifactVersion, SearchKnowledge};
+use contracts::{
+    AgentMessage, AskOwner, ProposeArtifactVersion, RequestDependency, SearchKnowledge,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -17,12 +19,15 @@ pub const PROPOSE_ARTIFACT_VERSION: &str = "propose_artifact_version";
 pub const POST_MESSAGE: &str = "post_message";
 pub const ASK_OWNER: &str = "ask_owner";
 
-pub const TOOL_NAMES: [&str; 5] = [
+pub const REQUEST_DEPENDENCY: &str = "request_dependency";
+
+pub const TOOL_NAMES: [&str; 6] = [
     SEARCH_KNOWLEDGE,
     READ_ARTIFACT,
     PROPOSE_ARTIFACT_VERSION,
     POST_MESSAGE,
     ASK_OWNER,
+    REQUEST_DEPENDENCY,
 ];
 
 /// Arguments of `read_artifact`. Not (yet) in `contracts`; see the Track B report.
@@ -138,13 +143,28 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": ASK_OWNER,
             "title": "Ask your owner",
-            "description": "Ask your human owner a question when you are blocked on a decision that is theirs to make. The run pauses until they answer.",
+            "description": "Ask your human owner a question when you are blocked on a decision that is theirs to make. This call returns their answer, which can take a while.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "question": { "type": "string", "minLength": 1 }
                 },
                 "required": ["question"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": REQUEST_DEPENDENCY,
+            "title": "Request a dependency",
+            "description": "Ask for work your task needs from another agent. That agent's owner accepts or declines. An accepted request becomes a task that yours waits for, so report what is missing and finish instead of waiting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to_agent": { "type": "string", "minLength": 1, "description": "Handle of the agent that should provide it" },
+                    "title": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Short name of the result you need" },
+                    "needs": { "type": "string", "minLength": 1, "maxLength": contracts::MESSAGE_BODY_MAX_CHARS, "description": "What the result must contain, and why your task needs it" }
+                },
+                "required": ["to_agent", "title", "needs"],
                 "additionalProperties": false
             }
         }),
@@ -225,6 +245,11 @@ pub fn validate_arguments(tool: &str, args: Value) -> Result<Option<Value>, Tool
             }
             to_value(&v)
         }
+        REQUEST_DEPENDENCY => {
+            let v: RequestDependency = parse(args)?;
+            v.validate().map_err(ToolError::InvalidArguments)?;
+            to_value(&v)
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -282,9 +307,13 @@ impl StudioConfig {
     }
 
     pub fn tool_url(&self, tool: &str) -> String {
+        self.run_url(&format!("tools/{tool}"))
+    }
+
+    fn run_url(&self, path: &str) -> String {
         format!(
-            "{}/api/agent/v1/runs/{}/tools/{}",
-            self.studio_url, self.run_id, tool
+            "{}/api/agent/v1/runs/{}/{path}",
+            self.studio_url, self.run_id
         )
     }
 }
@@ -308,15 +337,45 @@ impl HttpStudioTools {
     }
 }
 
+/// How often to look for the owner's answer.
+const ANSWER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl StudioTools for HttpStudioTools {
     async fn call(&self, tool: &str, payload: Value) -> Result<Value, ToolError> {
-        let token = &self.config.run_token;
-        let resp = self
+        let request = self
             .http
             .post(self.config.tool_url(tool))
-            .bearer_auth(token.expose())
             .header("Idempotency-Key", Uuid::new_v4().to_string())
-            .json(&payload)
+            .json(&payload);
+        let result = self.send(request).await?;
+        if tool == ASK_OWNER && result["status"] == "awaiting_input" {
+            return self.owner_answer().await;
+        }
+        Ok(result)
+    }
+}
+
+impl HttpStudioTools {
+    /// Wait for a person. The Studio revokes the token when the run ends, which ends the wait.
+    async fn owner_answer(&self) -> Result<Value, ToolError> {
+        loop {
+            tokio::time::sleep(ANSWER_POLL).await;
+            match self
+                .send(self.http.get(self.config.run_url("answer")))
+                .await
+            {
+                Ok(v) if v["answer"].is_string() => return Ok(json!({ "answer": v["answer"] })),
+                Ok(_) | Err(ToolError::Transport(_)) => {}
+                Err(ToolError::Rejected { status, .. }) if status >= 500 => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ToolError> {
+        let token = &self.config.run_token;
+        let resp = request
+            .bearer_auth(token.expose())
             .send()
             .await
             // reqwest errors carry the URL only, but scrub defensively.

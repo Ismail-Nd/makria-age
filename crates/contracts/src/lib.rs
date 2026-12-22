@@ -145,6 +145,7 @@ impl RunStatus {
                 | (Running, Failed)
                 | (Running, Cancelled)
                 | (AwaitingInput, Cancelled)
+                | (AwaitingInput, Failed)
                 | (Submitted, Completed)
                 | (Submitted, Failed)
         )
@@ -430,6 +431,30 @@ pub struct NewArtifact {
     pub artifact_type: ArtifactType,
     pub key: String,
     pub title: String,
+}
+
+/// Ask another agent's owner for work the current task needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDependency {
+    /// Handle of the agent that should provide it.
+    pub to_agent: String,
+    pub title: String,
+    pub needs: String,
+}
+
+impl RequestDependency {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.title.trim().is_empty() || self.title.chars().count() > 200 {
+            return Err("title must have 1 to 200 characters".into());
+        }
+        if self.needs.trim().is_empty() || self.needs.chars().count() > MESSAGE_BODY_MAX_CHARS {
+            return Err(format!(
+                "needs must have 1 to {MESSAGE_BODY_MAX_CHARS} characters"
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
