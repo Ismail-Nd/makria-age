@@ -100,22 +100,20 @@ async fn work(run: &mut Run<'_>, state: &State, local: &Local) -> Result<String>
         .repository(slug)
         .ok_or("this repository is not configured on this runner")?;
     sandbox::probe().await?;
-    let read_only = read_only(repo, state)?;
     let harness = Harness::select(job, local)?;
+    let read_only = read_only(repo, &harness, state)?;
     let mut work = state
         .prepare(job.run_id, slug, &repo.checkout, &repo.base)
         .await?;
     let mut secrets = harness.secrets();
     secrets.push(job.run_token.clone());
     let summary = {
-        let mut visible = read_only.clone();
-        visible.extend(harness.program.clone());
         let sandbox = Sandbox {
             work: &work.path,
             run_dir: &work.run_dir,
             writable: work.writable(&job.writable_paths)?,
             masked: &work.masked,
-            read_only: visible,
+            read_only: read_only.clone(),
             credentials: harness.credentials.clone(),
             network: true,
         };
@@ -183,11 +181,12 @@ async fn submit(run: &Run<'_>, change: &ChangeSubmission) -> Result<()> {
     unreachable!()
 }
 
-/// Toolchain directories must not expose the home directory or the runner's own files.
-fn read_only(repo: &Repository, state: &State) -> Result<Vec<PathBuf>> {
+/// Directories shown in the sandbox must not expose the home directory or the runner's own files.
+fn read_only(repo: &Repository, harness: &Harness, state: &State) -> Result<Vec<PathBuf>> {
     let home = env::var_os("HOME").and_then(|h| Path::new(&h).canonicalize().ok());
     repo.read_only
         .iter()
+        .chain(&harness.program)
         .map(|dir| {
             let dir = dir
                 .canonicalize()
