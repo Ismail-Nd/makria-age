@@ -5,7 +5,7 @@ import { EmptySession } from "../../src/features/sessions/ui/EmptySession";
 import "../../src/styles/index.css";
 
 // Real AGE screens over sample data. Only native IPC is fake.
-// ?light, ?accent, ?empty (no shared projects) and ?clean (no Git changes).
+// ?light, ?accent, ?long (long folder name), ?empty (no shared projects) and ?clean (no Git changes).
 const query = new URLSearchParams(location.search);
 const root = document.documentElement;
 root.classList.toggle("theme-light", query.has("light"));
@@ -14,7 +14,10 @@ if (query.has("accent")) {
   root.style.setProperty("--user-accent-color", "#d97757");
   root.style.setProperty("--user-accent-foreground", "#000000");
 }
-const cwd = "/games/ember-hollow";
+const folder = query.has("long")
+  ? "2026-12-19-ember-hollow-master-project-with-a-long-name"
+  : "ember-hollow";
+const cwd = "/games/" + folder;
 const at = "2026-12-20T09:30:00Z";
 const file = (relative: string) => ({
   name: relative.split("/").pop()!,
@@ -228,7 +231,7 @@ createRoot(document.getElementById("root")!).render(
           <div className="min-w-0 flex-1">
             <EmptySession
               cwd={cwd}
-              project="ember-hollow"
+              project={folder}
               onOpenFile={noop}
               composer={
                 <div

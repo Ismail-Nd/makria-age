@@ -83,6 +83,21 @@ for (const theme of ["dark", "light"])
         .first()
         .click();
     });
+    await page.goto(base + "&long");
+    await shot("long-name", async () => {
+      await button("Review changes").waitFor();
+      const boxes = await page.locator(".ag-bar button").evaluateAll((items) =>
+        items.map((item) => {
+          const { left, right } = item.getBoundingClientRect();
+          return { left, right, name: item.ariaLabel ?? item.innerText };
+        }),
+      );
+      boxes.forEach((box, i) => {
+        if (i && box.left < boxes[i - 1].right - 1)
+          throw new Error(`${boxes[i - 1].name} overlaps ${box.name}`);
+      });
+      if (boxes.at(-1).right > width) throw new Error("Toolbar is clipped");
+    });
     await page.goto(base + "&empty");
     await shot("no-projects", async () => {
       await nav("Overview").click();

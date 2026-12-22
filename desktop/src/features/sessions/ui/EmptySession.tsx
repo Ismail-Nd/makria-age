@@ -92,11 +92,7 @@ export function EmptySession({
             <img src="/age.svg" alt="" />
             <h1>What would you like to work on?</h1>
             <p>
-              {project ? (
-                <>
-                  <b title={cwd}>{project}</b> ·{" "}
-                </>
-              ) : null}
+              {project ? <b title={cwd}>{project}</b> : null}
               Describe a game task or attach a reference for your agent.
             </p>
           </div>

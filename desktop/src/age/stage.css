@@ -200,11 +200,14 @@
 }
 .ag-folder {
   display: flex;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 17.5rem;
 }
 .ag-folder > div {
-  max-width: min(17.5rem, 32vw);
   flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 .ag-play > svg {
   color: var(--color-accent);
@@ -470,7 +473,7 @@
   grid-area: 4 / 1 / 5 / 4;
   align-items: center;
   gap: var(--sidebar-control-gap);
-  padding-inline: var(--floating-content-inset) var(--ag-gap);
+  padding-inline: var(--floating-content-inset);
   overflow: hidden;
   border-top: 1px solid var(--color-stroke);
   color: var(--age-secondary-label);
@@ -512,6 +515,8 @@
   text-wrap: balance;
 }
 .age-greeting p b {
+  display: block;
+  overflow-wrap: anywhere;
   color: var(--color-content);
   font-weight: var(--age-weight-medium);
 }
