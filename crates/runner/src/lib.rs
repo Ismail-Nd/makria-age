@@ -17,6 +17,26 @@ use tokio::{
 };
 use uuid::Uuid;
 
+pub mod config;
+#[cfg(target_os = "linux")]
+mod repo;
+#[cfg(target_os = "linux")]
+mod sandbox;
+#[cfg(target_os = "linux")]
+pub mod workspace;
+
+// Repository work needs the Linux sandbox. Other systems keep knowledge runs only.
+#[cfg(not(target_os = "linux"))]
+mod repo {
+    use super::*;
+    pub fn needs_repository(job: &RunAssignment) -> bool {
+        job.repo.is_some() || !job.writable_paths.is_empty()
+    }
+    pub async fn execute(_: &mut Run<'_>, _: &config::Local, _: Duration) -> Result<String> {
+        Err("sandbox unavailable on this system, repository work refused".into())
+    }
+}
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Workspace(PathBuf);
@@ -41,6 +61,8 @@ struct Run<'a> {
     url: String,
     job: &'a RunAssignment,
     seq: u64,
+    /// The Studio ended this run, so nothing more can be reported.
+    revoked: bool,
 }
 impl Run<'_> {
     async fn post(&self, path: &str, data: Value) -> Result<()> {
@@ -244,7 +266,12 @@ fn normalize(v: &Value, token: &Secret) -> Option<RunEvent> {
     }
 }
 
-pub async fn run_once(origin: &str, owner: Uuid, secret: &Secret) -> Result<bool> {
+pub async fn run_once(
+    origin: &str,
+    owner: Uuid,
+    secret: &Secret,
+    local: &config::Local,
+) -> Result<bool> {
     let origin = origin.trim_end_matches('/');
     let parsed = reqwest::Url::parse(origin)?;
     if parsed.origin().ascii_serialization() != origin
@@ -275,14 +302,22 @@ pub async fn run_once(origin: &str, owner: Uuid, secret: &Secret) -> Result<bool
         url: format!("{base}/{}", job.run_id),
         job: &job,
         seq: 0,
+        revoked: false,
     };
     eprintln!("Claimed {}", job.run_id);
     let start = Instant::now();
     let budget = Duration::from_secs(u64::from(job.limits.max_wall_minutes) * 60)
         .saturating_sub(Duration::from_secs(15));
-    let result = timeout(budget, run.execute(origin))
-        .await
-        .unwrap_or_else(|_| Err("run timed out".into()));
+    let result = if repo::needs_repository(&job) {
+        repo::execute(&mut run, local, budget).await
+    } else {
+        timeout(budget, run.execute(origin))
+            .await
+            .unwrap_or_else(|_| Err("run timed out".into()))
+    };
+    if run.revoked {
+        return result.map(|_| true);
+    }
     let success = result.is_ok();
     let summary = result.as_ref().ok();
     let finished = run

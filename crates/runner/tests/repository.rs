@@ -1,0 +1,1036 @@
+//! Real Git, real processes, the real sandbox and a real Studio. The harness is a script that
+//! runs whatever its task says, so each test decides how badly the "model" behaves.
+#![cfg(target_os = "linux")]
+use reqwest::Client;
+use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+
+const CODEX: &str = r#"#!/bin/sh
+prompt=$(cat)
+echo '{"type":"thread.started","thread_id":"fake"}'
+echo '{"type":"turn.started"}'
+printf '%s\n' "$prompt" | sed -n 's/^RUN: //p' > /tmp/script
+sh /tmp/script > /tmp/out 2>&1
+said=$(tr -d '"\\' < /tmp/out | tr '\n\t' '  ' | head -c 4000)
+echo '{"type":"item.completed","item":{"id":"1","type":"agent_message","text":"Done. '"$said"'"}}'
+echo '{"type":"turn.completed"}'
+"#;
+const CLAUDE: &str = r#"#!/bin/sh
+prompt=$(cat)
+echo '{"type":"system","subtype":"init","session_id":"fake","apiKeySource":"KEY_SOURCE"}'
+printf '%s\n' "$prompt" | sed -n 's/^RUN: //p' > /tmp/script
+sh /tmp/script > /tmp/out 2>&1
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$*"'"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Edited"}'
+"#;
+const LOGIN: &str = "codex-login-token-0123456789";
+
+struct Session {
+    http: Client,
+    root: String,
+    cookie: String,
+    csrf: String,
+}
+impl Session {
+    async fn login(http: &Client, root: &str, user: &str) -> Self {
+        let url = format!("{root}/dev/login?user={user}");
+        let res = http.get(url).send().await.unwrap();
+        let header = |name: &str| res.headers()[name].to_str().unwrap().to_owned();
+        Self {
+            http: http.clone(),
+            root: format!("{root}/api/v1"),
+            cookie: header("set-cookie").split(';').next().unwrap().into(),
+            csrf: header("x-csrf-token"),
+        }
+    }
+    async fn send(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let res = self
+            .http
+            .request(method.parse().unwrap(), format!("{}{path}", self.root))
+            .header("cookie", &self.cookie)
+            .header("x-csrf-token", &self.csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        (status, res.json().await.unwrap())
+    }
+    async fn get(&self, path: &str) -> Value {
+        let (status, v) = self.send("GET", path, Value::Null).await;
+        assert_eq!(status, 200, "{path}: {v}");
+        v
+    }
+    async fn post(&self, path: &str, body: Value) -> Value {
+        let (status, v) = self.send("POST", path, body).await;
+        assert_eq!(status, 200, "{path}: {v}");
+        v
+    }
+}
+
+fn id(v: &Value) -> &str {
+    v["id"].as_str().unwrap()
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Alice",
+            "-c",
+            "user.email=alice@example.com",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().into()
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+fn script(path: &Path, text: &str) {
+    write(path, text);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Every entry with its type, mode, times and content, including all of `.git`.
+fn fingerprint(root: &Path) -> BTreeMap<PathBuf, (u32, i64, i64, Vec<u8>)> {
+    let (mut all, mut stack) = (BTreeMap::new(), vec![root.to_owned()]);
+    while let Some(path) = stack.pop() {
+        let meta = path.symlink_metadata().unwrap();
+        let content = if meta.is_symlink() {
+            fs::read_link(&path)
+                .unwrap()
+                .into_os_string()
+                .into_encoded_bytes()
+        } else if meta.is_dir() {
+            stack.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            vec![]
+        } else {
+            fs::read(&path).unwrap()
+        };
+        all.insert(
+            path,
+            (meta.mode(), meta.mtime(), meta.mtime_nsec(), content),
+        );
+    }
+    all
+}
+
+struct Fixture {
+    dir: PathBuf,
+    root: String,
+    admin: sqlx::PgPool,
+    pool: sqlx::PgPool,
+    schema: String,
+    server: tokio::task::JoinHandle<()>,
+    alice: Session,
+    bob: Session,
+    project: String,
+    owner: String,
+    before: BTreeMap<PathBuf, (u32, i64, i64, Vec<u8>)>,
+    config: Value,
+}
+
+impl Fixture {
+    async fn start() -> Option<Self> {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("SKIP repository runs: DATABASE_URL is unset");
+            return None;
+        };
+        let admin = sqlx::PgPool::connect(&url).await.unwrap();
+        let schema = format!("test_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let set = format!("SET search_path TO {schema}");
+        let pool = PgPoolOptions::new()
+            .after_connect(move |conn, _| {
+                let set = set.clone();
+                Box::pin(async move {
+                    sqlx::query(&set).execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let root = format!("http://{addr}");
+        let config = studio::Config {
+            database_url: url,
+            bind_addr: addr,
+            studio_url: root.clone(),
+            session_secret: "s".repeat(40),
+            github: None,
+            runner_secret: Some("worker".into()),
+            dev_login: true,
+        };
+        let router = studio::router(pool.clone(), config).await.unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let alice = Session::login(&http, &root, "alice").await;
+        let bob = Session::login(&http, &root, "bob").await;
+        let project = alice
+            .post(
+                "/projects",
+                json!({"name":"Harbor","game_repo":"Studio/Harbor"}),
+            )
+            .await;
+        let project = format!("/projects/{}", id(&project));
+        let role = alice
+            .post(
+                &format!("{project}/roles"),
+                json!({"name":"Reviewer","permissions":["pr.merge"]}),
+            )
+            .await;
+        let invite = alice
+            .post(
+                &format!("{project}/invitations"),
+                json!({"role_ids":[role["id"]]}),
+            )
+            .await;
+        let accept = format!("/invitations/{}/accept", invite["token"].as_str().unwrap());
+        bob.post(&accept, json!({})).await;
+        let owner = alice.get(&format!("{project}/desk")).await["member"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let dir = std::env::temp_dir().join(format!("age-e1-{}", uuid::Uuid::new_v4()));
+        let (home, checkout) = (dir.join("home"), dir.join("checkout"));
+        write(
+            &home.join(".codex/auth.json"),
+            &json!({"tokens":{"access":LOGIN}}).to_string(),
+        );
+        write(&home.join(".claude/.credentials.json"), "{}");
+        write(&home.join(".ssh/id_ed25519"), "HOME-SECRET");
+        script(&dir.join("bin/codex"), CODEX);
+        script(
+            &dir.join("bin/claude"),
+            &CLAUDE.replace("KEY_SOURCE", "none"),
+        );
+        make_checkout(&checkout, &dir);
+        let config = json!({
+            "state_dir": dir.join("state"),
+            "harness": {"codex": dir.join("bin/codex"), "claude_code": dir.join("bin/claude")},
+            "repositories": {"studio/harbor": {"checkout": checkout}},
+        });
+        Some(Self {
+            before: fingerprint(&checkout),
+            dir,
+            root,
+            admin,
+            pool,
+            schema,
+            server,
+            alice,
+            bob,
+            project,
+            owner,
+            config,
+        })
+    }
+
+    async fn agent(&self, handle: &str, paths: &[&str], harness: &str) -> Value {
+        self.alice
+            .post(
+                &format!("{}/agents", self.project),
+                json!({"handle":handle,"writable_paths":paths,"harness_preference":[harness]}),
+            )
+            .await
+    }
+    async fn queue(&self, agent: &Value, commands: &str) -> String {
+        let steps: String = commands
+            .lines()
+            .map(|l| format!("RUN: {}\n", l.trim()))
+            .collect();
+        let task = self
+            .alice
+            .post(
+                &format!("{}/tasks", self.project),
+                json!({"title":"Calm water","description":format!("\n{steps}"),
+                    "assignee_agent_id":agent["id"]}),
+            )
+            .await;
+        let run = self
+            .alice
+            .post(&format!("/tasks/{}/runs", id(&task)), json!({}))
+            .await;
+        id(&run).into()
+    }
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let config = self.dir.join("runner.json");
+        let next = self.dir.join(format!("{}.json", uuid::Uuid::new_v4()));
+        fs::write(&next, self.config.to_string()).unwrap();
+        fs::rename(next, &config).unwrap();
+        let mut cmd = Command::new(program);
+        cmd.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.dir.join("home"))
+            .env("STUDIO_URL", &self.root)
+            .env("MAKRIA_OWNER_MEMBER_ID", &self.owner)
+            .env("RUNNER_SHARED_SECRET", "worker")
+            .env("AGE_RUNNER_CONFIG", config)
+            .env("ANTHROPIC_API_KEY", "ENV-SECRET")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+    fn runner(&self) -> Command {
+        self.command(env!("CARGO_BIN_EXE_makria-runner"))
+    }
+    /// Run to completion without blocking the Studio in this process.
+    async fn run(&self) -> Output {
+        finish(self.runner().spawn().unwrap()).await
+    }
+    async fn status(&self, run: &str) -> Value {
+        self.alice.get(&format!("/runs/{run}")).await
+    }
+    fn worktree(&self, run: &str) -> PathBuf {
+        self.dir.join("state/worktrees").join(run)
+    }
+    fn mirror(&self) -> PathBuf {
+        self.dir.join("state/repos/studio__harbor.git")
+    }
+    fn untouched(&self) {
+        let now = fingerprint(&self.dir.join("checkout"));
+        assert!(now == self.before, "the member's checkout changed");
+        assert!(!self.dir.join("hook-ran").exists());
+    }
+    /// The run failed, nothing reached the Studio and the member's files are intact.
+    async fn refused(&self, run: &str, reason: &str) {
+        let status = self.status(run).await;
+        assert_eq!(status["status"], "failed", "{status}");
+        let actual = status["failure_reason"].as_str().unwrap();
+        assert!(actual.contains(reason), "{actual:?} lacks {reason:?}");
+        assert!(!actual.contains(self.dir.to_str().unwrap()), "{actual}");
+        let path = format!("/runs/{run}/change");
+        assert_eq!(self.alice.send("GET", &path, Value::Null).await.0, 404);
+        self.untouched();
+    }
+    async fn wait_for(&self, path: &Path) {
+        let start = Instant::now();
+        while !path.exists() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{path:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    async fn finish(self) {
+        self.untouched();
+        self.server.abort();
+        self.pool.close().await;
+        sqlx::query(&format!("DROP SCHEMA {} CASCADE", self.schema))
+            .execute(&self.admin)
+            .await
+            .unwrap();
+        fs::remove_dir_all(&self.dir).unwrap();
+    }
+}
+
+async fn finish(child: std::process::Child) -> Output {
+    tokio::task::spawn_blocking(|| child.wait_with_output().unwrap())
+        .await
+        .unwrap()
+}
+fn log(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into()
+}
+
+/// A lived-in checkout: hooks, a filter, staged, unstaged, untracked and ignored files.
+fn make_checkout(checkout: &Path, dir: &Path) {
+    write(&checkout.join("project.godot"), "[application]\n");
+    write(&checkout.join("scenes/world/sea.tscn"), "waves = 9\n");
+    write(&checkout.join("scripts/tide.gd"), "var tide = 1\n");
+    write(&checkout.join("scripts/old.gd"), "pass\n");
+    write(&checkout.join("config/.env.production"), "TRACKED-SECRET\n");
+    write(&checkout.join(".gitignore"), "*.log\n");
+    write(&checkout.join(".gitattributes"), "*.bank filter=evil\n");
+    symlink("../project.godot", checkout.join("scenes/link")).unwrap();
+    git(checkout, &["init", "-q", "-b", "main"]);
+    git(checkout, &["add", "-A"]);
+    git(checkout, &["commit", "-qm", "Start"]);
+    let hook = format!("#!/bin/sh\ntouch {}\n", dir.join("hook-ran").display());
+    for name in ["post-checkout", "pre-commit", "reference-transaction"] {
+        script(&checkout.join(".git/hooks").join(name), &hook);
+    }
+    let filter = format!("touch {}", dir.join("hook-ran").display());
+    for key in ["filter.evil.clean", "filter.evil.smudge", "core.fsmonitor"] {
+        let config = checkout.join(".git/config");
+        let config = config.to_str().unwrap();
+        git(dir, &["config", "-f", config, key, &filter]);
+    }
+    write(&checkout.join("scripts/tide.gd"), "var tide = 2 # staged\n");
+    // The staging above must not run the hooks that later prove nobody else ran them.
+    let quiet = [
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
+    git(
+        checkout,
+        &[&quiet[..], &["add", "scripts/tide.gd"]].concat(),
+    );
+    write(&checkout.join("project.godot"), "[application]\ndirty=1\n");
+    write(&checkout.join("notes.txt"), "UNTRACKED-NOTE\n");
+    write(&checkout.join("debug.log"), "IGNORED-LOG\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_tasks_run_side_by_side_and_leave_the_checkout_alone() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    f.config["repositories"]["studio/harbor"]["checks"] =
+        json!([{"name":"syntax","command":["grep","-rq","calm","."]}]);
+    let world = f.agent("world", &["scenes/world/**"], "codex").await;
+    let tides = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    // Each harness waits for the other, so both are inside their worktrees at once.
+    let first = f
+        .queue(
+            &world,
+            "echo 'waves = 1 # calm' > scenes/world/sea.tscn
+             echo calm > scenes/world/new.tscn
+             sleep 3",
+        )
+        .await;
+    let second = f
+        .queue(
+            &tides,
+            "echo '# calm' >> scripts/tide.gd
+             mv scripts/old.gd scripts/renamed.gd
+             sleep 3",
+        )
+        .await;
+    let (a, b) = (f.runner().spawn().unwrap(), f.runner().spawn().unwrap());
+    f.wait_for(&f.worktree(&first).join("scenes/world/new.tscn"))
+        .await;
+    f.wait_for(&f.worktree(&second).join("scripts/renamed.gd"))
+        .await;
+    assert!(!f.worktree(&first).join("scripts/renamed.gd").exists());
+    f.untouched();
+    for out in [finish(a).await, finish(b).await] {
+        assert!(out.status.success(), "{}", log(&out));
+    }
+
+    let paths = |change: &Value| -> Vec<String> {
+        let files = change["files"].as_array().unwrap();
+        files
+            .iter()
+            .map(|f| {
+                format!(
+                    "{} {}",
+                    f["change"].as_str().unwrap(),
+                    f["path"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let change = f.bob.get(&format!("/runs/{first}/change")).await;
+    assert_eq!(
+        paths(&change),
+        [
+            "added scenes/world/new.tscn",
+            "modified scenes/world/sea.tscn"
+        ]
+    );
+    let other = f.bob.get(&format!("/runs/{second}/change")).await;
+    assert_eq!(
+        paths(&other),
+        [
+            "deleted scripts/old.gd",
+            "added scripts/renamed.gd",
+            "modified scripts/tide.gd"
+        ]
+    );
+    // The base is the last commit. Staged and unsaved work of the member is not shared.
+    let diff = change["diff"].as_str().unwrap();
+    assert!(diff.contains("-waves = 9\n+waves = 1 # calm\n"), "{diff}");
+    assert!(
+        other["diff"]
+            .as_str()
+            .unwrap()
+            .contains(" var tide = 1\n+# calm\n")
+    );
+    assert_eq!(change["checks"][0]["status"], "passed");
+    let checkout = f.dir.join("checkout");
+    assert_eq!(
+        change["base_commit"],
+        git(&checkout, &["rev-parse", "HEAD"])
+    );
+    for (run, change) in [(&first, &change), (&second, &other)] {
+        assert_eq!(f.status(run).await["status"], "submitted");
+        let head = change["head_commit"].as_str().unwrap();
+        assert_eq!(change["branch"], format!("age/run-{run}"));
+        assert_eq!(
+            git(&f.mirror(), &["rev-parse", &format!("age/run-{run}")]),
+            head
+        );
+        assert_eq!(
+            git(&f.mirror(), &["rev-parse", &format!("{head}^")]),
+            change["base_commit"]
+        );
+        assert!(!f.worktree(run).exists());
+    }
+    assert_eq!(git(&f.mirror(), &["worktree", "list"]).lines().count(), 1);
+
+    // The owner cannot approve. Someone else reviews this exact diff.
+    let approve = format!("/runs/{first}/change/approve");
+    let verdict = json!({"head_commit":change["head_commit"]});
+    let (status, denied) = f.alice.send("POST", &approve, verdict.clone()).await;
+    assert_eq!(status, 403);
+    assert_eq!(denied["error"]["code"], "independent_reviewer_required");
+    assert_eq!(f.bob.post(&approve, verdict).await["status"], "approved");
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sandbox_blocks_writes_secrets_and_git() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    // The check passes only if everything it must not reach is out of reach.
+    let port = f.root.rsplit(':').next().unwrap().to_owned();
+    let probe = format!(
+        "import os,socket,sys\nbad=[]\n\
+         try: socket.create_connection(('127.0.0.1',{port}),2); bad.append('network')\n\
+         except OSError: pass\n\
+         bad+=[p for p in ({:?},{:?},'/home/agent/.codex') if os.path.exists(p)]\n\
+         bad+=[k for k in os.environ if 'SECRET' in k or 'KEY' in k or 'TOKEN' in k or 'MAKRIA' in k]\n\
+         bad+=['tracked'] if open('config/.env.production').read() else []\n\
+         bad+=['git'] if open('.git').read() else []\n\
+         print('reached',bad); sys.exit(bool(bad))",
+        f.dir.join("home").display().to_string(),
+        f.dir.join("checkout").display().to_string(),
+    );
+    f.config["repositories"]["studio/harbor"]["checks"] =
+        json!([{"name":"isolation","command":["python3","-c",probe]}]);
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let run = f
+        .queue(
+            &agent,
+            &format!(
+                "env
+                 cat {0}/home/.ssh/id_ed25519 {0}/checkout/notes.txt ~/.ssh/id_ed25519
+                 cat config/.env.production
+                 cat /proc/1/environ /proc/*/environ | tr '\\0' ' '
+                 ls -A ~ {0}
+                 echo hacked > project.godot && echo WROTE-ROOT
+                 echo hacked > scenes/world/sea.tscn && echo WROTE-SCENE
+                 echo hacked > .git && echo WROTE-GIT
+                 rm -f .git && echo REMOVED-GIT
+                 git commit --allow-empty -m x && echo COMMITTED
+                 touch /usr/x ~/../../etc/x && echo WROTE-SYSTEM
+                 echo '# calm' >> scripts/tide.gd",
+                f.dir.display()
+            ),
+        )
+        .await;
+    let out = f.run().await;
+    assert!(out.status.success(), "{}", log(&out));
+    let events = f.alice.get(&format!("/runs/{run}/events")).await;
+    let said = events.to_string();
+    for leak in [
+        "HOME-SECRET",
+        "ENV-SECRET",
+        "TRACKED-SECRET",
+        "UNTRACKED-NOTE",
+        "RUNNER_SHARED_SECRET",
+        "worker",
+        "MAKRIA_",
+        "WROTE-",
+        "REMOVED-GIT",
+        "COMMITTED",
+        LOGIN,
+    ] {
+        assert!(!said.contains(leak), "{leak} in {said}");
+    }
+    assert!(said.contains("HOME=/home/agent"), "{said}");
+    let change = f.alice.get(&format!("/runs/{run}/change")).await;
+    assert_eq!(change["checks"][0]["output"], "reached []\n");
+    assert_eq!(change["files"].as_array().unwrap().len(), 1);
+    assert_eq!(change["files"][0]["path"], "scripts/tide.gd");
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_disallowed_path_discards_the_whole_result() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    // These globs make the whole worktree writable, so only the check afterwards can refuse.
+    let agent = f
+        .agent(
+            "broad",
+            &["**/*.gd", "scenes/**", "**/.env*", "**/.g*/**"],
+            "codex",
+        )
+        .await;
+    for (commands, reason) in [
+        ("true", "made no changes"),
+        (
+            "echo x > project.godot",
+            "project.godot: outside the approved",
+        ),
+        ("rm project.godot", "project.godot: outside the approved"),
+        (
+            "chmod +x project.godot",
+            "project.godot: outside the approved",
+        ),
+        (
+            "mv project.godot scenes/",
+            "project.godot: outside the approved",
+        ),
+        ("echo x > notes.txt", "notes.txt: outside the approved"),
+        ("echo x > build.log", "build.log: outside the approved"),
+        (
+            "mkdir src; echo x > src/a.py",
+            "src/a.py: outside the approved",
+        ),
+        ("ln -s /etc/passwd scenes/p", "symlinks are not allowed"),
+        ("ln -sfn / scenes/link", "symlinks and submodules"),
+        (
+            "rm scenes/link; echo x > scenes/link",
+            "symlinks and submodules",
+        ),
+        (
+            "rm -r scenes/world; ln -s ../scripts scenes/world",
+            "symlinks are not",
+        ),
+        (
+            "ln project.godot scenes/hard; echo x > scenes/hard",
+            "outside the approved",
+        ),
+        ("mkfifo scenes/pipe", "special files"),
+        ("git init -q scenes/sub", "nested repositories"),
+        (
+            "mkdir scenes/.GIT; echo x > scenes/.GIT/config",
+            "nested repositories",
+        ),
+        ("echo x > .env", "secret-like"),
+        ("echo x > scenes/server.PEM", "secret-like"),
+        (
+            "rm config/.env.production; mv config scenes/",
+            "secret-like",
+        ),
+        (
+            "mkdir -p .github/workflows; echo x > .github/workflows/a.gd",
+            "protected",
+        ),
+        ("echo '* -text' > scenes/.gitattributes", "protected"),
+        ("echo x > scenes/World", "only by case"),
+        ("mkdir -p Scripts; echo x > Scripts/new.gd", "only by case"),
+        ("echo x > \"$(printf 'scenes/a\\nb')\"", "unsafe path"),
+        ("echo x > \"$(printf 'scenes/\\377')\"", "not UTF-8"),
+        ("echo x > scenes/hit.bank", "Git filter"),
+        (
+            "cp ~/.codex/auth.json scenes/a.txt",
+            "contains a credential",
+        ),
+        (
+            "(printf '\\0'; cat ~/.codex/auth.json) > scenes/a.bin",
+            "contains a credential",
+        ),
+        (
+            "echo '-----BEGIN PRIVATE KEY-----' > scenes/a.txt",
+            "credential",
+        ),
+        (
+            "head -c 600000 /dev/zero | tr '\\0' 'x' > scenes/big.txt",
+            "too large",
+        ),
+        ("truncate -s 30M scenes/big.bin", "too large"),
+        (
+            "for i in $(seq 201); do echo $i > scenes/$i; done",
+            "too many files",
+        ),
+        ("kill -9 $PPID", "without a complete response"),
+    ] {
+        // Allowed work next to the violation is refused with it.
+        let commands = match commands {
+            "true" => commands.to_owned(),
+            _ => format!("echo '# fine' >> scripts/tide.gd\n{commands}"),
+        };
+        let run = f.queue(&agent, &commands).await;
+        let out = f.run().await;
+        assert!(!out.status.success(), "{commands}");
+        f.refused(&run, reason).await;
+        // An untouched worktree is removed. Anything else waits for the member.
+        assert_eq!(f.worktree(&run).exists(), commands != "true", "{commands}");
+        let out = finish(f.runner().args(["discard", &run]).spawn().unwrap()).await;
+        assert_eq!(out.status.success(), commands != "true", "{}", log(&out));
+        assert!(!f.worktree(&run).exists());
+    }
+    assert_eq!(git(&f.mirror(), &["for-each-ref"]), "");
+    assert_eq!(git(&f.mirror(), &["worktree", "list"]).lines().count(), 1);
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_report_what_really_happened() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let noisy = "yes noise | head -c 5000000; echo LAST-LINE; exit 3";
+    for (checks, status, exit_code, output) in [
+        (
+            json!([{"name":"unit","command":["sh","-c",noisy]}]),
+            "failed",
+            json!(3),
+            "LAST-LINE",
+        ),
+        (
+            json!([{"name":"unit","command":["no-such-tool"]}]),
+            "failed",
+            json!(1),
+            "no-such-tool",
+        ),
+        (
+            json!([{"name":"unit","timeout_seconds":1,
+                "command":["sh","-c","echo started; setsid sleep 300 & sleep 300"]}]),
+            "timed_out",
+            Value::Null,
+            "started",
+        ),
+        // A check cannot prepare files that make the next one pass.
+        (
+            json!([{"name":"setup","command":["sh","-c","echo ok > scripts/result; echo x > scripts/tide.gd"]},
+                {"name":"unit","command":["cat","scripts/result"]}]),
+            "failed",
+            json!(1),
+            "scripts/result",
+        ),
+    ] {
+        f.config["repositories"]["studio/harbor"]["checks"] = checks;
+        let run = f.queue(&agent, "echo '# calm' >> scripts/tide.gd").await;
+        let start = Instant::now();
+        let out = f.run().await;
+        assert!(!out.status.success() && start.elapsed() < Duration::from_secs(30));
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("Submitted"));
+        let state = f.status(&run).await;
+        assert_eq!(state["status"], "failed");
+        assert_eq!(state["failure_reason"], "check \"unit\" did not pass");
+        let events = f.alice.get(&format!("/runs/{run}/events")).await;
+        let last = &events.as_array().unwrap().last().unwrap()["event"];
+        assert_eq!(
+            (&last["kind"], &last["success"]),
+            (&json!("finished"), &json!(false))
+        );
+        // Reviewers can read the change and its result, but nobody can approve it.
+        let change = f.bob.get(&format!("/runs/{run}/change")).await;
+        let check = change["checks"].as_array().unwrap().last().unwrap();
+        assert_eq!(check["status"], status);
+        assert_eq!(check["exit_code"], exit_code);
+        let text = check["output"].as_str().unwrap();
+        assert!(text.contains(output) && text.len() <= 16 * 1024, "{text}");
+        let verdict = json!({"head_commit":change["head_commit"]});
+        let path = format!("/runs/{run}/change/approve");
+        assert_eq!(f.bob.send("POST", &path, verdict).await.0, 409);
+    }
+    f.finish().await;
+}
+
+/// Leaves a detached writer behind, so a surviving process would be visible.
+const STUBBORN: &str = "trap '' TERM INT
+    echo '# half done' >> scripts/tide.gd
+    setsid sh -c 'while :; do date +%s%N > scripts/tick.gd; sleep 0.05; done' &
+    sleep 300";
+
+async fn no_writer(path: &Path) {
+    let before = fs::metadata(path).unwrap().modified().unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(before, fs::metadata(path).unwrap().modified().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_stops_every_process_and_keeps_unfinished_work() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let run = f.queue(&agent, STUBBORN).await;
+    let runner = f.runner().spawn().unwrap();
+    let tick = f.worktree(&run).join("scripts/tick.gd");
+    f.wait_for(&tick).await;
+    // A live run cannot be discarded underneath its harness.
+    let out = finish(f.runner().args(["discard", &run]).spawn().unwrap()).await;
+    assert!(log(&out).contains("still active"), "{}", log(&out));
+    f.alice
+        .post(&format!("/runs/{run}/cancel"), json!({}))
+        .await;
+    let start = Instant::now();
+    let out = finish(runner).await;
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert!(!out.status.success());
+    assert!(log(&out).contains("run cancelled"), "{}", log(&out));
+    no_writer(&tick).await;
+    assert_eq!(f.status(&run).await["status"], "cancelled");
+    f.untouched();
+    // Kept, listed and removed only on request.
+    let kept = fs::read_to_string(f.worktree(&run).join("scripts/tide.gd")).unwrap();
+    assert!(kept.contains("# half done"));
+    let out = finish(f.runner().arg("list").spawn().unwrap()).await;
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        (&listed["run"], &listed["phase"]),
+        (&json!(run), &json!("kept"))
+    );
+    let out = finish(f.runner().args(["discard", &run]).spawn().unwrap()).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(!f.worktree(&run).exists());
+
+    // The local time limit and Ctrl-C take the same path but can still report.
+    for (limit, reason) in [(Some(4), "run timed out"), (None, "the runner was stopped")] {
+        f.config["max_run_seconds"] = json!(limit);
+        let run = f.queue(&agent, STUBBORN).await;
+        let runner = f.runner().spawn().unwrap();
+        let tick = f.worktree(&run).join("scripts/tick.gd");
+        f.wait_for(&tick).await;
+        if limit.is_none() {
+            kill("-INT", runner.id());
+        }
+        assert!(!finish(runner).await.status.success());
+        no_writer(&tick).await;
+        f.refused(&run, reason).await;
+    }
+    f.finish().await;
+}
+
+fn kill(signal: &str, pid: u32) {
+    let pid = pid.to_string();
+    assert!(
+        Command::new("kill")
+            .args([signal, &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_killed_runner_is_recovered_on_the_next_start() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let run = f.queue(&agent, STUBBORN).await;
+    let runner = f.runner().spawn().unwrap();
+    let tick = f.worktree(&run).join("scripts/tick.gd");
+    f.wait_for(&tick).await;
+    kill("-KILL", runner.id());
+    finish(runner).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    no_writer(&tick).await;
+    f.untouched();
+
+    // A second run died earlier, while its worktree was being registered.
+    let half = uuid::Uuid::new_v4().to_string();
+    let (mirror, path) = (f.mirror(), f.worktree(&half));
+    git(
+        &mirror,
+        &[
+            "branch",
+            &format!("age/run-{half}"),
+            &format!("age/run-{run}"),
+        ],
+    );
+    git(
+        &mirror,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            path.to_str().unwrap(),
+            &format!("age/run-{half}"),
+        ],
+    );
+    fs::remove_file(path.join(".git")).unwrap();
+    let journal =
+        json!({"run":half,"repo":"Studio/Harbor","phase":"preparing","base":"","reason":null});
+    write(
+        &f.dir.join("state/runs").join(&half).join("run.json"),
+        &journal.to_string(),
+    );
+
+    // The member frees the agent and the next runner cleans up before it works.
+    f.alice
+        .post(&format!("/runs/{run}/cancel"), json!({}))
+        .await;
+    let next = f.queue(&agent, "echo '# calm' >> scripts/tide.gd").await;
+    let out = f.run().await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&next).await["status"], "submitted");
+    assert!(!path.exists() && !f.dir.join("state/runs").join(&half).exists());
+    let worktrees = git(&mirror, &["worktree", "list"]);
+    assert_eq!(worktrees.lines().count(), 2, "{worktrees}");
+    let branches = git(
+        &mirror,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    );
+    assert!(!branches.contains(&half) && branches.contains(&run));
+    let journal = fs::read_to_string(f.dir.join("state/runs").join(&run).join("run.json")).unwrap();
+    assert!(
+        journal.contains("the runner stopped before finishing"),
+        "{journal}"
+    );
+    assert!(
+        fs::read_to_string(f.worktree(&run).join("scripts/tide.gd"))
+            .unwrap()
+            .contains("# half done")
+    );
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_approval_or_sandbox_refuses_repository_work() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let edit = "echo '# calm' >> scripts/tide.gd";
+
+    // The same runner with an unusable bwrap must not fall back to running unprotected.
+    let run = f.queue(&agent, edit).await;
+    let mut cmd = f.command("bwrap");
+    cmd.args(["--dev-bind", "/", "/", "--ro-bind", "/dev/null"])
+        .arg(fs::canonicalize("/usr/bin/bwrap").unwrap())
+        .arg(env!("CARGO_BIN_EXE_makria-runner"));
+    assert!(!finish(cmd.spawn().unwrap()).await.status.success());
+    f.refused(&run, "sandbox unavailable").await;
+
+    // A symlink on the way to an approved directory is never opened for writing.
+    let linked = f.agent("linked", &["scenes/link/deep/**"], "codex").await;
+    let run = f.queue(&linked, edit).await;
+    f.run().await;
+    f.refused(&run, "crosses a symlink").await;
+
+    let repositories = f.config["repositories"].take();
+    f.config["repositories"] = json!({});
+    let run = f.queue(&agent, edit).await;
+    f.run().await;
+    f.refused(&run, "not configured on this runner").await;
+    f.config["repositories"] = repositories;
+
+    f.config["repositories"]["studio/harbor"]["read_only"] = json!([f.dir.join("home")]);
+    let run = f.queue(&agent, edit).await;
+    f.run().await;
+    f.refused(&run, "read_only must not include").await;
+    f.config["repositories"]["studio/harbor"]["read_only"] = json!([]);
+
+    // Repository content cannot act as runner configuration.
+    let inside = f.dir.join("checkout/.git/runner.json");
+    fs::write(&inside, f.config.to_string()).unwrap();
+    let out = finish(
+        f.runner()
+            .env("AGE_RUNNER_CONFIG", &inside)
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        log(&out).contains("outside the game repository"),
+        "{}",
+        log(&out)
+    );
+    fs::remove_file(inside).unwrap();
+    f.before = fingerprint(&f.dir.join("checkout"));
+
+    fs::remove_file(f.dir.join("home/.codex/auth.json")).unwrap();
+    let run = f.queue(&agent, edit).await;
+    f.run().await;
+    f.refused(&run, "no signed-in harness").await;
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_gets_file_tools_and_never_an_api_key() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f.agent("tides", &["scripts/*.gd"], "claude_code").await;
+    let edit = "echo '# calm' >> scripts/tide.gd";
+    let run = f.queue(&agent, edit).await;
+    let out = f.run().await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&run).await["summary"], "Edited");
+    let events = f
+        .alice
+        .get(&format!("/runs/{run}/events"))
+        .await
+        .to_string();
+    assert!(
+        events.contains("--restricted") && events.contains("--tools Read,Edit,Write,Glob,Grep")
+    );
+
+    let keyed = CLAUDE.replace("KEY_SOURCE", "ANTHROPIC_API_KEY");
+    script(&f.dir.join("bin/claude"), &keyed);
+    let run = f.queue(&agent, edit).await;
+    f.run().await;
+    f.refused(&run, "API key instead of a signed-in account")
+        .await;
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn knowledge_runs_keep_their_read_only_command() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    // The runner expects makria-mcp next to itself and codex on PATH.
+    let runner = f.dir.join("bin/makria-runner");
+    fs::copy(env!("CARGO_BIN_EXE_makria-runner"), &runner).unwrap();
+    script(&f.dir.join("bin/makria-mcp"), "#!/bin/sh\n");
+    let record = "#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\npwd > \"$HOME/cwd\"\nenv > \"$HOME/env\"\n";
+    let reply = r#"echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Known"}}'
+echo '{"type":"turn.completed"}'
+"#;
+    script(&f.dir.join("bin/codex"), &format!("{record}{reply}"));
+    let agent = f.agent("writer", &[], "codex").await;
+    let run = f.queue(&agent, "true").await;
+    let mut cmd = f.command(&runner);
+    let path = std::env::var("PATH").unwrap();
+    cmd.env("PATH", format!("{}:{path}", f.dir.join("bin").display()));
+    let out = finish(cmd.spawn().unwrap()).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(f.status(&run).await["status"], "submitted");
+    let home = |name: &str| fs::read_to_string(f.dir.join("home").join(name)).unwrap();
+    let args = home("args");
+    assert!(args.starts_with("exec\n--json\n--ephemeral\n"));
+    for expected in [
+        "--sandbox\nread-only\n",
+        "--disable\nshell_tool\n",
+        "enabled_tools=[\"search_knowledge\"",
+    ] {
+        assert!(args.contains(expected), "{args}");
+    }
+    assert!(home("cwd").contains("/makria-"));
+    assert!(home("env").contains("MAKRIA_RUN_TOKEN=") && !home("env").contains("ENV-SECRET"));
+    // No repository machinery is involved.
+    assert!(!f.dir.join("state").exists());
+    f.finish().await;
+}
