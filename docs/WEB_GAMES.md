@@ -10,6 +10,7 @@ A game is a folder of static files with no build step.
 - Use relative paths. AGE serves the folder from an address such as `http://127.0.0.1:PORT/TOKEN/index.html`.
 - Keep libraries such as three.js inside the folder, with their licences.
 - Target WebGL 2. AGE uses WebKit on Linux and macOS.
+- WebKit limits games to about 30 fps while Linux is in power-saver mode, and until the player first clicks or types in the game. If a game lowers its quality when it runs slowly, it should undo a step that does not raise the frame rate.
 - Optional: expose `window.AGE_GAME = { scene, camera, renderer, player, pause(), resume(), restart(), state() }` and give scene objects readable names. The planned Build view will use them.
 
 Games that need a build (a `package.json` with Vite, for example) do not run yet unless `age.game.json` points at built files.
@@ -26,7 +27,7 @@ One small package at a time. Check the agent's remaining usage between packages.
 
 | Step | Package | Status |
 |---|---|---|
-| 1 | Play view in AGE, and one starter game | In progress |
+| 1 | Play view in AGE, and one starter game | Done, 2026-12-22 |
 | 2 | Build view: fly around, select an object, send it to the agent | Next |
 | 3 | New game: create a folder from the starter | Planned |
 | 4 | Share by link | Planned, needs an owner decision on hosting |
