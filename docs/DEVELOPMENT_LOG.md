@@ -94,3 +94,11 @@ Added clone-and-link, opt-in cloning by owner, one-minute branch sync and a Linu
 ## 2026-12-19 — Transfer checkpoint
 
 Added the agent handoff with bounded assignments, baseline checks, branch return instructions and a progress ledger. The implementation baseline is 5aa22b9. The next independent packages are desktop authentication and Windows packaging. No game repository has been selected.
+
+## 2026-12-22 — A1 desktop identity
+
+Connected GitHub sign-in, revocable sign-out, invitation errors and member role changes to the desktop. Tested with PostgreSQL and a local stand-in for GitHub. A real GitHub OAuth app has not been used. See [A1 evidence](validation/A1.md).
+
+## 2026-12-22 — C1a single-computer pilot
+
+Added a repeatable pilot with two device processes, a real Studio and a temporary Git remote. It covers dirty files, simultaneous pushes, branch protection, LFS, credential changes and offline recovery. Two physical devices remain untested. See [C1a evidence](validation/C1a.md).

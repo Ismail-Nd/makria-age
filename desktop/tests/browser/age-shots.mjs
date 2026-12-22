@@ -58,6 +58,15 @@ for (const theme of ["dark", "light"])
     await shot("review", () => button("Review changes").click());
     await shot("assets", () => button("Assets").click());
     await shot("connect", () => nav("Overview").click());
+    const github = await browser.newPage({ viewport: { width, height } });
+    await github.goto(base + "&github");
+    await github
+      .getByRole("navigation", { name: "Shared project" })
+      .getByRole("button", { name: "Overview", exact: true })
+      .click();
+    await github.getByRole("button", { name: "Sign in with GitHub" }).waitFor();
+    await github.screenshot({ path: `${out}/${theme}-${size}-github.png` });
+    await github.close();
     await shot("overview", async () => {
       await page.getByLabel("Profile name").fill("sample");
       await button("Enter studio").click();

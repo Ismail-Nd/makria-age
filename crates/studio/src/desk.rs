@@ -11,7 +11,8 @@ pub async fn snapshot(State(app): State<App>, h: Human, Path(id): Path<Uuid>) ->
             FROM tasks t WHERE project_id=$1 ORDER BY priority DESC,created_at DESC),
         'agents',ARRAY(SELECT jsonb_build_object('id',id,'handle',handle,'owner',owner_member_id)
             FROM agents WHERE project_id=$1 AND status='active' ORDER BY handle),
-        'members',ARRAY(SELECT jsonb_build_object('id',m.id,'name',u.name,'roles',ARRAY(
+        'members',ARRAY(SELECT jsonb_build_object('id',m.id,'name',u.name,
+            'role_ids',ARRAY(SELECT role_id FROM member_roles WHERE member_id=m.id),'roles',ARRAY(
             SELECT r.name FROM member_roles mr JOIN roles r ON r.id=mr.role_id WHERE mr.member_id=m.id))
             FROM project_members m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.status='active' ORDER BY u.name),
         'roles',ARRAY(SELECT jsonb_build_object('id',id,'name',name) FROM roles WHERE project_id=$1 ORDER BY name),

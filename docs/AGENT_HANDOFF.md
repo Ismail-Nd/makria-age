@@ -129,6 +129,7 @@ Review the actual diff, rerun relevant tests on an integration branch and resolv
 | Package | Status | Evidence / next action |
 |---|---|---|
 | Desktop and repository sync | Implemented locally | 5aa22b9. See development log for test scope. |
-| A1 | Ready | First Linux host assignment. |
+| A1 | In review | [Evidence](validation/A1.md). Needs a real GitHub OAuth app. |
 | B1 | Ready in parallel | Windows workstation required for acceptance. |
-| C1 through H1 | Waiting | Follow the dependency column. |
+| C1 | Single-computer part in review | [Evidence](validation/C1a.md). Two physical devices still required. |
+| D1 through H1 | Waiting | Follow the dependency column. |

@@ -72,6 +72,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn start() -> Option<Self> {
+        Self::with_github(None).await
+    }
+    async fn with_github(provider: Option<String>) -> Option<Self> {
         let Ok(url) = std::env::var("DATABASE_URL") else {
             eprintln!("SKIP Postgres integration: DATABASE_URL is unset, no Postgres available");
             return None;
@@ -103,7 +106,11 @@ impl Fixture {
             bind_addr: addr,
             studio_url: root.clone(),
             session_secret: "s".repeat(40),
-            github: None,
+            github: provider
+                .as_ref()
+                .map(|_| ("client".into(), "secret".into())),
+            github_web: provider.clone().unwrap_or(studio::GITHUB_WEB.into()),
+            github_api: provider.unwrap_or(studio::GITHUB_API.into()),
             runner_secret: Some("worker".into()),
             dev_login: true,
         };
@@ -199,6 +206,291 @@ async fn tenant_isolation() {
         404,
     )
     .await;
+    fixture.finish().await;
+}
+
+fn header(res: &reqwest::Response, name: &str) -> String {
+    res.headers()[name].to_str().unwrap().to_owned()
+}
+fn pair(res: &reqwest::Response) -> String {
+    header(res, "set-cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// Stands in for github.com. The authorization code names the account that approves.
+async fn fake_github() -> String {
+    use axum::{Form, Json, Router, http::HeaderMap, routing};
+    let app = Router::new()
+        .route(
+            "/login/oauth/access_token",
+            routing::post(
+                |Form(f): Form<std::collections::HashMap<String, String>>| async move {
+                    match f["code"].as_str() {
+                        "revoked" => Json(json!({"error":"bad_verification_code"})),
+                        id => Json(json!({"access_token":id,"token_type":"bearer"})),
+                    }
+                },
+            ),
+        )
+        .route(
+            "/user",
+            routing::get(|h: HeaderMap| async move {
+                let id: i64 = h["authorization"].to_str().unwrap()[7..].parse().unwrap();
+                Json(json!({"id":id,"login":format!("player-{id}"),"avatar_url":null}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    root
+}
+
+struct Browser<'a>(&'a Fixture);
+impl Browser<'_> {
+    /// Follow a desktop sign-in through GitHub and return where the browser lands.
+    async fn visit(&self, challenge: &str, answer: &str) -> reqwest::Url {
+        let Fixture { http, root, .. } = self.0;
+        let go = format!("{root}/auth/github?port=45999&challenge={challenge}");
+        let res = http.get(go).send().await.unwrap();
+        assert_eq!(res.status(), 303);
+        let to = reqwest::Url::parse(&header(&res, "location")).unwrap();
+        let state = to.query_pairs().find(|(k, _)| k == "state").unwrap().1;
+        let back = format!("{root}/auth/github/callback?{answer}&state={state}");
+        let res = http
+            .get(back)
+            .header("cookie", pair(&res))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 303);
+        // The browser itself never becomes a signed-in Studio session.
+        assert!(
+            res.headers()
+                .get_all("set-cookie")
+                .iter()
+                .all(|v| !v.to_str().unwrap().starts_with("studio="))
+        );
+        reqwest::Url::parse(&header(&res, "location")).unwrap()
+    }
+    async fn code(&self, verifier: &str, account: i64) -> String {
+        let challenge = challenge(verifier);
+        let to = self.visit(&challenge, &format!("code={account}")).await;
+        assert!(
+            to.as_str()
+                .starts_with(&format!("http://127.0.0.1:45999/age?state={challenge}&"))
+        );
+        to.query_pairs()
+            .find(|(k, _)| k == "code")
+            .unwrap()
+            .1
+            .into()
+    }
+    fn exchange(&self, code: &str, verifier: &str) -> RequestBuilder {
+        self.0
+            .http
+            .post(format!("{}/auth/desktop/token", self.0.root))
+            .json(&json!({"code":code,"verifier":verifier}))
+    }
+    async fn sign_in(&self, account: i64) -> Session {
+        let verifier = Uuid::new_v4().to_string();
+        let code = self.code(&verifier, account).await;
+        let res = self.exchange(&code, &verifier).send().await.unwrap();
+        assert_eq!(res.status(), 303);
+        Session {
+            http: self.0.http.clone(),
+            root: format!("{}/api/v1", self.0.root),
+            cookie: pair(&res),
+            csrf: header(&res, "x-csrf-token"),
+        }
+    }
+}
+fn challenge(verifier: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(verifier))
+}
+
+#[tokio::test]
+async fn github_members_join_and_outsiders_stay_out() {
+    let Some(fixture) = Fixture::with_github(Some(fake_github().await)).await else {
+        return;
+    };
+    let browser = Browser(&fixture);
+    let owner = browser.sign_in(1).await;
+    let mate = browser.sign_in(2).await;
+    let outsider = browser.sign_in(3).await;
+    let me = owner.get("/session").await;
+    assert_eq!(me["name"], "player-1");
+    // The same GitHub account returns to the same Studio user.
+    assert_eq!(
+        browser.sign_in(1).await.get("/session").await["user_id"],
+        me["user_id"]
+    );
+
+    let p = format!(
+        "/projects/{}",
+        id(&owner.post("/projects", json!({"name":"Shared"})).await)
+    );
+    let roles = owner.get(&format!("{p}/roles")).await;
+    let role = |name: &str| {
+        roles
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .unwrap()["id"]
+            .clone()
+    };
+    let invite = |who: &Session, role: &Value| {
+        who.req("POST", &format!("{p}/invitations"))
+            .json(&json!({"role_ids":[role]}))
+    };
+    let accept = |v: &Value| format!("/invitations/{}/accept", v["token"].as_str().unwrap());
+    let first = accept(&ok(invite(&owner, &role("Contributor"))).await);
+    let joined = mate.post(&first, json!({})).await;
+    status(outsider.req("POST", &first), 404).await;
+    status(outsider.req("GET", &format!("{p}/desk")), 404).await;
+    let desk = mate.get(&format!("{p}/desk")).await;
+    assert_eq!(desk["members"].as_array().unwrap().len(), 2);
+
+    // An expired invitation, and one offered to somebody already in the project.
+    let spare = ok(invite(&owner, &role("Contributor"))).await;
+    status(mate.req("POST", &accept(&spare)), 409).await;
+    sqlx::query("UPDATE invitations SET expires_at=now() WHERE used_at IS NULL")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    status(outsider.req("POST", &accept(&spare)), 404).await;
+
+    // Roles change only by an administrator, and never to leave nobody in charge.
+    let member = |m: &Value| format!("{p}/members/{}", m.as_str().unwrap());
+    let set = |who: &Session, m: &Value, expected: Value, roles: Value| {
+        who.req("PATCH", &member(m))
+            .json(&json!({"expected":expected,"role_ids":roles}))
+    };
+    let (director, contributor) = (json!([role("Director")]), json!([role("Contributor")]));
+    let (mine, theirs) = (
+        owner.get(&format!("{p}/desk")).await["member"].clone(),
+        &joined["id"],
+    );
+    status(invite(&mate, &role("Contributor")), 403).await;
+    status(
+        set(&mate, theirs, contributor.clone(), director.clone()),
+        403,
+    )
+    .await;
+    status(set(&outsider, theirs, contributor.clone(), json!([])), 404).await;
+    status(
+        mate.req(
+            "PATCH",
+            &format!("{p}/roles/{}", role("Contributor").as_str().unwrap()),
+        )
+        .json(&json!({"permissions":["project.admin"]})),
+        403,
+    )
+    .await;
+    status(
+        set(&owner, &mine, director.clone(), contributor.clone()),
+        409,
+    )
+    .await;
+    let foreign = outsider
+        .post("/projects", json!({"name":"Elsewhere"}))
+        .await;
+    let foreign = outsider
+        .get(&format!("/projects/{}/roles", id(&foreign)))
+        .await[0]["id"]
+        .clone();
+    status(
+        set(&owner, theirs, contributor.clone(), json!([foreign])),
+        404,
+    )
+    .await;
+    status(
+        set(
+            &owner,
+            theirs,
+            contributor.clone(),
+            json!([role("Contributor"), role("Contributor")]),
+        ),
+        404,
+    )
+    .await;
+    assert_eq!(
+        mate.get(&format!("{p}/desk")).await["permissions"],
+        desk["permissions"]
+    );
+    ok(set(&owner, theirs, contributor.clone(), director.clone())).await;
+    // Somebody working from an outdated screen cannot undo that change.
+    status(set(&owner, theirs, contributor.clone(), json!([])), 409).await;
+
+    // Demotion also disarms invitations made while in charge.
+    let kept = ok(invite(&mate, &role("Director"))).await;
+    ok(set(&owner, theirs, director.clone(), contributor.clone())).await;
+    status(outsider.req("POST", &accept(&kept)), 404).await;
+    status(outsider.req("GET", &format!("{p}/desk")), 404).await;
+
+    // A role deleted after the invitation was made is not a membership conflict.
+    let gone = owner
+        .post(&format!("{p}/roles"), json!({"name":"Guest"}))
+        .await;
+    let stale = ok(invite(&owner, &gone["id"])).await;
+    ok(owner.req("DELETE", &format!("{p}/roles/{}", id(&gone)))).await;
+    status(outsider.req("POST", &accept(&stale)), 404).await;
+    let good = ok(invite(&owner, &role("Contributor"))).await;
+    outsider.post(&accept(&good), json!({})).await;
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn sessions_and_desktop_codes_cannot_be_reused() {
+    let Some(fixture) = Fixture::with_github(Some(fake_github().await)).await else {
+        return;
+    };
+    let browser = Browser(&fixture);
+    let code = browser.code("right", 7).await;
+    status(browser.exchange(&code, "right"), 303).await;
+    status(browser.exchange(&code, "right"), 401).await;
+    // Guessing the verifier spends the code.
+    let code = browser.code("right", 7).await;
+    status(browser.exchange(&code, "wrong"), 401).await;
+    status(browser.exchange(&code, "right"), 401).await;
+    let code = browser.code("right", 7).await;
+    sqlx::query("UPDATE desktop_logins SET expires_at=now()")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    status(browser.exchange(&code, "right"), 401).await;
+    for answer in ["error=access_denied", "code=revoked"] {
+        let to = browser.visit(&challenge("right"), answer).await;
+        assert!(to.query_pairs().any(|(k, _)| k == "error"));
+        assert!(to.query_pairs().all(|(k, _)| k != "code"));
+    }
+
+    let first = browser.sign_in(7).await;
+    let second = browser.sign_in(7).await;
+    // Sign-out needs the CSRF value, ends only that session and defeats a copied cookie.
+    let logout = |s: &Session, csrf: &str| {
+        s.http
+            .post(format!("{}/logout", fixture.root))
+            .header("cookie", &s.cookie)
+            .header("x-csrf-token", csrf)
+    };
+    status(logout(&first, &Uuid::new_v4().to_string()), 403).await;
+    status(logout(&first, &first.csrf), 204).await;
+    status(first.req("GET", "/projects"), 401).await;
+    second.get("/projects").await;
+    sqlx::query("UPDATE sessions SET expires_at=now()")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    status(second.req("GET", "/projects"), 401).await;
+    let mut forged = browser.sign_in(7).await;
+    forged.get("/projects").await;
+    forged.cookie.replace_range(10..11, "~");
+    status(forged.req("GET", "/projects"), 401).await;
     fixture.finish().await;
 }
 
@@ -874,7 +1166,7 @@ async fn desktop_readiness() {
     assert_eq!(res.status(), 200);
     assert_eq!(
         res.json::<Value>().await.unwrap(),
-        json!({"service":"makria-studio","protocol":1})
+        json!({"service":"makria-studio","protocol":1,"sign_in":{"github":false,"dev":true}})
     );
     fixture.pool.close().await;
     assert_eq!(fixture.http.get(&url).send().await.unwrap().status(), 503);

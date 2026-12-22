@@ -26,7 +26,7 @@ desktop/start.sh
 
 Select Overview in the project sidebar and enter a local alias. The server applies migrations at startup. On later starts, launch AGE from the application menu. Use `podman stop makria-pg` to stop PostgreSQL. The named volume `makria-pg-data` persists independently. The script reuses an existing container and reports its actual port. To remap a port, stop and remove only the `makria-pg` container, keep the volume, and rerun the script with the desired port. Update `DATABASE_URL` in your private file.
 
-Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Keep it on a private loopback server. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
+Development login accepts any alias at `/dev/login?user=alice` and is enabled only by `STUDIO_DEV_LOGIN=1`. Studio refuses to start with it unless `BIND_ADDR` and `STUDIO_URL` are both loopback. Dev aliases and GitHub accounts have separate identities. The bundled database password is for local development.
 
 ## Connect a checkout
 
@@ -43,7 +43,7 @@ See [repository setup](../desktop/README.md#link-a-game-repository). A shared Gi
 
 See [the environment example](../.env.example). The process reads exported variables. `DATABASE_URL` and `SESSION_SECRET` (at least 32 bytes) are required. `BIND_ADDR` defaults to `127.0.0.1:8080`. `STUDIO_URL` defaults to HTTP at that address. Set it to the externally reachable origin if a runner connects from elsewhere. HTTPS origins enable Secure cookies. Use TLS and disable development login before sharing access. `RUST_LOG=studio=debug` changes structured log filtering.
 
-GitHub OAuth is not wired into the desktop client. To test the backend OAuth endpoints, configure an OAuth app with callback `<STUDIO_URL>/auth/github/callback`, export both `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and restart. Login begins at `/auth/github`. The server discards the GitHub access token after fetching the profile. Signed cookie sessions expire after 12 hours.
+To offer **Sign in with GitHub** in AGE, create a GitHub OAuth app with callback `<STUDIO_URL>/auth/github/callback`, export `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and restart Studio. AGE opens your browser and receives the result on a loopback port. `STUDIO_URL` must be the exact address AGE uses. Write `127.0.0.1`, not `localhost`. A teammate on an SSH tunnel must use the host's port, so launch with `MAKRIA_DESKTOP_PORT=8181` instead of the tunnel's default 18181. The server discards the GitHub access token after reading the profile. Sessions expire after 12 hours and end immediately on sign-out. `GITHUB_WEB_URL` and `GITHUB_API_URL` exist for a local test provider and default to github.com.
 
 ## HTTP conventions
 

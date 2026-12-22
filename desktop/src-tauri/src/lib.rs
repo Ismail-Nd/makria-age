@@ -1,5 +1,7 @@
 use tauri::Manager;
 mod makria;
+#[cfg(test)]
+mod pilot;
 mod game_launch;
 mod game_repository;
 mod game_sync;
