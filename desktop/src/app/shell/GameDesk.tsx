@@ -6,6 +6,7 @@ import {
 } from "../../shared/ui/SearchableSelect";
 import { useGameRepository } from "../../age/useGameRepository";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
+import { RunChanges, type RunChange } from "../../age/RunChanges";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
 import {
@@ -84,6 +85,7 @@ type Desk = {
   tasks: Task[];
   docs: Doc[];
   runs: Run[];
+  changes?: RunChange[];
   activity: {
     id: number;
     kind: string;
@@ -277,6 +279,8 @@ function TeamWorkspace({
   const generation = useRef(0);
   const prefix = "projects/" + project?.id + "/";
   const pending = desk?.docs.filter((d) => d.status === "proposed") ?? [];
+  const changes = desk?.changes?.filter((c) => c.status === "pending") ?? [];
+  const reviews = pending.length + changes.length;
   const open =
     desk?.tasks.filter((t) => !["done", "cancelled"].includes(t.status)) ?? [];
   const can = (right: string) =>
@@ -728,9 +732,7 @@ function TeamWorkspace({
           <Icon />
           <b>{name}</b>
           {name === "Tasks" && !!open.length && <span>{open.length}</span>}
-          {name === "Reviews" && !!pending.length && (
-            <span>{pending.length}</span>
-          )}
+          {name === "Reviews" && !!reviews && <span>{reviews}</span>}
         </button>
       ))}
     </nav>
@@ -922,7 +924,7 @@ function TeamWorkspace({
                       {(
                         [
                           ["Tasks", open.length, "Open tasks"],
-                          ["Reviews", pending.length, "For review"],
+                          ["Reviews", reviews, "For review"],
                           ["Team & agents", desk.agents.length, "Agents"],
                         ] as const
                       ).map(([tab, count, text]) => (
@@ -1108,7 +1110,24 @@ function TeamWorkspace({
                   </>
                 )}
                 {page === "Reviews" && (
-                  <div className="mk-list">{docs(pending)}</div>
+                  <div className="mk-list">
+                    <RunChanges
+                      changes={changes}
+                      member={desk.member}
+                      canReview={!!can("pr.merge")}
+                      busy={busy}
+                      loadChange={(run) => api(`runs/${run}/change`)}
+                      onDecide={(change, decision) =>
+                        void mutate(
+                          `runs/${change.run_id}/change/${decision}`,
+                          {
+                            head_commit: change.head_commit,
+                          },
+                        )
+                      }
+                    />
+                    {(pending.length > 0 || !changes.length) && docs(pending)}
+                  </div>
                 )}
                 {page === "Activity" && (
                   <div className="mk-list">{activity(60)}</div>
@@ -1505,6 +1524,23 @@ function TeamWorkspace({
             )}
             {errorBox}
             <footer className="mk-actions mk-end">
+              {modal === "Run history" &&
+                run &&
+                ["queued", "running", "awaiting_input"].includes(run.status) &&
+                (run.owner === desk?.member || can("project.admin")) && (
+                  <button
+                    className="age-button"
+                    data-size="form"
+                    data-variant="danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void mutate("runs/" + run.id + "/cancel", {})
+                    }
+                  >
+                    Cancel run
+                  </button>
+                )}
               {modal === "Task details" && task && can("task.create") && (
                 <button
                   className="age-button"

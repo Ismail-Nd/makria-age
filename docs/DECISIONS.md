@@ -135,3 +135,8 @@ Use Git for versioned game files and one Studio database for project metadata. R
 **Status:** Accepted for package A1, 2026-12-22
 **Decision:** AGE signs in with GitHub through the system browser and a loopback redirect bound to a verifier. Sessions are stored in PostgreSQL so sign-out revokes them. Development aliases remain for loopback only.
 **Consequences:** Existing sessions sign in again once after migration 0002. Each authenticated request reads one session row. A team host needs its own GitHub OAuth app.
+
+### Isolated repository runs
+**Status:** Accepted for package E1, 2026-12-22
+**Decision:** Repository work uses a worktree in a runner-owned mirror inside bubblewrap, followed by a check of every path. Only the member's local file maps repositories and chooses checks. The model never receives the run token.
+**Consequences:** Failed checks block submission and approval. Approval records a decision and merges nothing. Unfinished work stays on disk until the member discards it. Repository runs need Linux.

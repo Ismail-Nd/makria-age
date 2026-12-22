@@ -102,3 +102,7 @@ Connected GitHub sign-in, revocable sign-out, invitation errors and member role 
 ## 2026-12-22 — C1a single-computer pilot
 
 Added a repeatable pilot with two device processes, a real Studio and a temporary Git remote. It covers dirty files, simultaneous pushes, branch protection, LFS, credential changes and offline recovery. Two physical devices remain untested. See [C1a evidence](validation/C1a.md).
+
+## 2026-12-22 — E1 isolated worktrees
+
+Added sandboxed repository runs with approved paths, local checks and independent review. An independent review found a sandbox escape and three other serious defects, which are fixed and tested. No signed-in harness was used. See [E1 evidence](validation/E1.md).

@@ -1586,6 +1586,7 @@ dependencies = [
 name = "runner"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "clap",
  "contracts",
@@ -1593,6 +1594,8 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sqlx",
+ "studio",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
