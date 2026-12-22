@@ -33,6 +33,7 @@ const task = (key: string, title: string, status: string, extra = {}) => ({
   assignee_agent_id: null,
   assignee_member_id: null,
   dependencies: [] as string[],
+  documents: [] as string[],
   ...extra,
 });
 const doc = (key: string, title: string, kind: string, status: string) => ({
@@ -55,22 +56,34 @@ const run = (id: string, title: string, status: string) => ({
   task: "T-2",
   question: status === "awaiting_input" ? "Which input map should I use?" : "",
   summary: "Added the lantern scene and its input action.",
+  attempt: status === "failed" ? 2 : 1,
+  retried: false,
 });
 const desk = {
   game_repo: "example/ember-hollow",
   member: "m1",
   permissions: ["project.admin"],
   members: [
-    { id: "m1", name: "Sample owner", roles: ["Producer"] },
-    { id: "m2", name: "Sample artist", roles: ["Artist", "Reviewer"] },
+    {
+      id: "m1",
+      name: "Sample owner",
+      roles: ["Producer"],
+      role_ids: [] as string[],
+    },
+    {
+      id: "m2",
+      name: "Sample artist",
+      roles: ["Artist", "Reviewer"],
+      role_ids: ["r1"],
+    },
   ],
   roles: [
     { id: "r1", name: "Designer" },
     { id: "r2", name: "Engineer" },
   ],
   agents: [
-    { id: "a1", handle: "builder", owner: "m1" },
-    { id: "a2", handle: "painter", owner: "m2" },
+    { id: "a1", handle: "builder", owner: "m1", status: "active" },
+    { id: "a2", handle: "painter", owner: "m2", status: "paused" },
   ],
   tasks: [
     task("T-1", "Lantern light radius and falloff", "in_progress", {
@@ -79,6 +92,7 @@ const desk = {
     task("T-2", "Player interaction with doors and levers", "ready", {
       assignee_agent_id: "a1",
       dependencies: ["T-1"],
+      documents: ["DES-02"],
     }),
     task("T-3", "Hollow patrol behaviour", "in_review"),
     task("T-4", "Main menu", "done"),
@@ -96,6 +110,41 @@ const desk = {
     { id: 1, kind: "task.updated", detail: "T-3 in review", actor: "m2", at },
     { id: 2, kind: "artifact.proposed", detail: "", actor: "m1", at },
   ],
+};
+const agentSettings = {
+  ...desk.agents[0],
+  version: 3,
+  instructions: "Keep scenes small. Ask before you add an input action.",
+  tools: ["search_knowledge", "read_artifact", "propose_artifact_version"],
+  harness_preference: ["claude_code"],
+  writable_paths: ["scenes/world/**"],
+  limits: { max_turns: 40, max_wall_minutes: 30 },
+};
+const source = (
+  how: string,
+  kind: string,
+  title: string,
+  version = 0,
+  note = "",
+) => ({ how, kind, ref_id: title, version, title, note, at });
+const runContext = {
+  attempt: 2,
+  retry_of: "r-0",
+  status: "failed",
+  failure_reason: "time limit reached",
+  config_version: 3,
+  limits: agentSettings.limits,
+  started_at: at,
+  ended_at: at,
+  deadline: at,
+  sources: [
+    source("given", "instructions", "builder", 3),
+    source("given", "task", "Door audio", 0, "T-5"),
+    source("given", "attempt", "Attempt 1", 0, "harness stopped"),
+    source("given", "document", "DES-02 Game vision", 2),
+    source("opened", "document", "DES-01 Lantern mechanic", 1),
+  ],
+  denials: [{ at, tool: "post_message" }],
 };
 async function invoke(command: string, args: Record<string, unknown> = {}) {
   switch (command) {
@@ -118,6 +167,9 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
               },
             ];
       if (path.endsWith("/desk")) return desk;
+      if (path.startsWith("agents/")) return agentSettings;
+      if (path.endsWith("/context")) return runContext;
+      if (path.endsWith("/runner-key")) return { key: "sample-runner-key" };
       if (path.endsWith("/events"))
         return [
           { seq: 1, event: { kind: "message", text: "Read the task brief." } },

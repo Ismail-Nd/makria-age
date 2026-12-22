@@ -1061,6 +1061,312 @@ echo '{"type":"turn.completed"}'
     f.finish().await;
 }
 
+/// Calls three tools through the real MCP server, the way a harness would.
+const TOOL_CALLS: &str = r#"mcp() {
+    {
+        echo '{"jsonrpc":"2.0","id":0,"method":"tools/list"}'
+        echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_knowledge","arguments":{"query":"tides"}}}'
+        echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"propose_artifact_version","arguments":{"new_artifact":{"artifact_type":"note","key":"'"$1"'","title":"By '"$1"'"},"content_md":"Draft","rationale":"Task"}}}'
+    } | "$(dirname "$0")/makria-mcp" > "$HOME/mcp"
+}
+cat > "$HOME/prompt"
+printf '%s\n' "$@" > "$HOME/args"
+env > "$HOME/env"
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_owners_run_their_own_agents_through_their_own_harness() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let role = f
+        .alice
+        .post(
+            &format!("{}/roles", f.project),
+            json!({"name":"Writer","permissions":["agent.configure.own","agent.run.own",
+                "artifact.propose","task.create","task.assign"]}),
+        )
+        .await;
+    let members = f.alice.get(&format!("{}/desk", f.project)).await["members"].clone();
+    let bob = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "bob")
+        .unwrap()
+        .clone();
+    let (code, body) = f
+        .alice
+        .send(
+            "PATCH",
+            &format!("{}/members/{}", f.project, id(&bob)),
+            json!({"expected":bob["role_ids"],"role_ids":[role["id"]]}),
+        )
+        .await;
+    assert_eq!(code, 200, "{body}");
+
+    // Two computers: separate homes, sign-ins, programs and runner keys.
+    let bins = Path::new(env!("CARGO_BIN_EXE_makria-runner"))
+        .parent()
+        .unwrap();
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "-q", "-p", "mcp", "--target-dir"])
+        .arg(bins.parent().unwrap())
+        .status();
+    assert!(built.unwrap().success());
+    let computer = |name: &str, program: &str, reply: &str| {
+        let dir = f.dir.join(name);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        for bin in ["makria-runner", "makria-mcp"] {
+            fs::copy(bins.join(bin), dir.join("bin").join(bin)).unwrap();
+        }
+        script(
+            &dir.join("bin").join(program),
+            &format!("#!/bin/sh\n{TOOL_CALLS}{reply}"),
+        );
+        dir
+    };
+    let alices = computer(
+        "alice",
+        "codex",
+        r#"mcp tide
+echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex finished"}}'
+echo '{"type":"turn.completed"}'
+"#,
+    );
+    let claude = r#"echo '{"type":"system","subtype":"init","apiKeySource":"none","mcp_servers":[{"name":"makria","status":"connected"}]}'
+STEP
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$MAKRIA_RUN_TOKEN"'"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude finished"}'
+"#;
+    let bobs = computer("bob", "claude", &claude.replace("STEP", "mcp reef"));
+
+    let work = async |who: &Session, handle: &str, agent: Value| {
+        let agent = who.post(&format!("{}/agents", f.project), agent).await;
+        let task = who
+            .post(
+                &format!("{}/tasks", f.project),
+                json!({"title":format!("Task for {handle}"),"assignee_agent_id":agent["id"]}),
+            )
+            .await;
+        let run = who
+            .post(&format!("/tasks/{}/runs", id(&task)), json!({}))
+            .await;
+        let key = who
+            .post(&format!("{}/runner-key", f.project), json!({}))
+            .await;
+        (id(&run).to_owned(), key["key"].as_str().unwrap().to_owned())
+    };
+    let start = |dir: &Path, key: &str| {
+        let path = std::env::var("PATH").unwrap();
+        let mut cmd = f.command(dir.join("bin/makria-runner"));
+        cmd.env_remove("RUNNER_SHARED_SECRET")
+            .env_remove("MAKRIA_OWNER_MEMBER_ID")
+            .env_remove("AGE_RUNNER_CONFIG")
+            .env("AGE_RUNNER_KEY", key)
+            .env("HOME", dir.join("home"))
+            .env("PATH", format!("{}:{path}", dir.join("bin").display()));
+        cmd.spawn().unwrap()
+    };
+    let (tide, tide_key) = work(
+        &f.alice,
+        "tide",
+        json!({"handle":"tide","instructions":"Calm","harness_preference":["codex"]}),
+    )
+    .await;
+    // Bob's agent may search but not propose.
+    let (reef, reef_key) = work(
+        &f.bob,
+        "reef",
+        json!({"handle":"reef","instructions":"Stormy","harness_preference":["claude_code"],
+            "tools":["search_knowledge"]}),
+    )
+    .await;
+    let children = [start(&bobs, &reef_key), start(&alices, &tide_key)];
+    for child in children {
+        let out = finish(child).await;
+        assert!(out.status.success(), "{}", log(&out));
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("Submitted for human review"), "{said}");
+    }
+    let read = |dir: &Path, name: &str| fs::read_to_string(dir.join("home").join(name)).unwrap();
+    for (dir, run, mine, other, summary) in [
+        (&alices, &tide, "Calm", "Stormy", "Codex finished"),
+        (&bobs, &reef, "Stormy", "Calm", "Claude finished"),
+    ] {
+        let prompt = read(dir, "prompt");
+        assert!(prompt.contains(mine) && !prompt.contains(other));
+        let status = f.status(run).await;
+        assert_eq!(
+            (&status["status"], &status["summary"]),
+            (&json!("submitted"), &json!(summary))
+        );
+        let env = read(dir, "env");
+        assert!(!env.contains("ENV-SECRET") && !env.contains("RUNNER_KEY"));
+        // The run token must not be visible in the process list.
+        let token = env
+            .lines()
+            .find_map(|l| l.strip_prefix("MAKRIA_RUN_TOKEN="))
+            .unwrap();
+        assert!(!read(dir, "args").contains(token));
+        let events = f.alice.get(&format!("/runs/{run}/events")).await;
+        assert!(!events.to_string().contains(token));
+    }
+    let answers = |dir: &Path| -> Vec<Value> {
+        read(dir, "mcp")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let (allowed, limited) = (answers(&alices), answers(&bobs));
+    assert_eq!(allowed[0]["result"]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(limited[0]["result"]["tools"].as_array().unwrap().len(), 1);
+    assert!(allowed[2]["result"].is_object(), "{}", allowed[2]);
+    assert!(limited[1]["result"].is_object(), "{}", limited[1]);
+    assert_eq!(limited[2]["result"]["isError"], true, "{}", limited[2]);
+    let context = f.bob.get(&format!("/runs/{reef}/context")).await;
+    assert_eq!(context["denials"][0]["tool"], "propose_artifact_version");
+    assert_eq!(context["denials"].as_array().unwrap().len(), 1);
+    let docs = f.alice.get(&format!("{}/desk", f.project)).await["docs"].clone();
+    assert_eq!(docs.as_array().unwrap().len(), 1);
+    assert_eq!(docs[0]["title"], "By tide");
+
+    // Cancelling stops the harness and its helpers while they are silent.
+    let task = f.status(&reef).await["task_id"].clone();
+    let slow = "sh -c 'echo $$ > \"$HOME/helper\"; exec sleep 300' &\nwait";
+    script(
+        &bobs.join("bin/claude"),
+        &format!("#!/bin/sh\n{TOOL_CALLS}{}", claude.replace("STEP", slow)),
+    );
+    let run = f
+        .bob
+        .post(
+            &format!("/tasks/{}/runs", task.as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    let child = start(&bobs, &reef_key);
+    f.wait_for(&bobs.join("home/helper")).await;
+    f.bob
+        .post(&format!("/runs/{}/cancel", id(&run)), json!({}))
+        .await;
+    let out = finish(child).await;
+    assert!(!out.status.success() && log(&out).contains("run cancelled"));
+    let helper = read(&bobs, "helper");
+    let proc = PathBuf::from("/proc").join(helper.trim()).join("stat");
+    // A killed helper may stay briefly as a zombie until its new parent collects it.
+    let alive = || fs::read_to_string(&proc).is_ok_and(|s| !s.contains(") Z "));
+    for _ in 0..50 {
+        if !alive() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!alive());
+    assert_eq!(f.status(id(&run)).await["status"], "cancelled");
+
+    // Closing the terminal and losing the permission stop it just the same.
+    let slow_run = async |previous: &str| {
+        fs::remove_file(bobs.join("home/helper")).unwrap();
+        let run = f
+            .bob
+            .post(&format!("/runs/{previous}/retry"), json!({}))
+            .await;
+        let child = start(&bobs, &reef_key);
+        f.wait_for(&bobs.join("home/helper")).await;
+        (id(&run).to_owned(), child)
+    };
+    let stopped = async |child| {
+        let out = finish(child).await;
+        assert!(!out.status.success());
+        let proc = PathBuf::from("/proc").join(read(&bobs, "helper").trim());
+        for _ in 0..50 {
+            let stat = fs::read_to_string(proc.join("stat"));
+            if stat.map_or(true, |s| s.contains(") Z ")) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("a helper survived");
+    };
+    let (run, child) = slow_run(id(&run)).await;
+    let hangup = Command::new("kill")
+        .args(["-HUP", &child.id().to_string()])
+        .status();
+    assert!(hangup.unwrap().success());
+    stopped(child).await;
+    assert_eq!(f.status(&run).await["status"], "failed");
+
+    let (run, child) = slow_run(&run).await;
+    let roles = async |from: &Value, to: &Value| {
+        let path = format!("{}/members/{}", f.project, id(&bob));
+        let body = json!({"expected":from,"role_ids":to});
+        assert_eq!(f.alice.send("PATCH", &path, body).await.0, 200);
+    };
+    let writer = json!([role["id"]]);
+    roles(&writer, &bob["role_ids"]).await;
+    stopped(child).await;
+    for _ in 0..80 {
+        if f.status(&run).await["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(
+        f.status(&run).await["failure_reason"],
+        "the owner may no longer run agents"
+    );
+    roles(&bob["role_ids"], &writer).await;
+
+    // A helper that keeps the output open does not delay or fail a finished run.
+    script(
+        &bobs.join("bin/claude"),
+        &format!(
+            "#!/bin/sh\n{TOOL_CALLS}{}",
+            claude.replace("STEP", "sleep 300 &")
+        ),
+    );
+    let run = f.bob.post(&format!("/runs/{run}/retry"), json!({})).await;
+    let begin = Instant::now();
+    let out = finish(start(&bobs, &reef_key)).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(begin.elapsed() < Duration::from_secs(10));
+    assert_eq!(f.status(id(&run)).await["status"], "submitted");
+    let run = f
+        .bob
+        .post(
+            &format!("/tasks/{}/runs", task.as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    assert_eq!(f.status(id(&run)).await["status"], "queued");
+    f.bob
+        .post(&format!("/runs/{}/cancel", id(&run)), json!({}))
+        .await;
+
+    // Claude Code keeps going without its tools, so the runner must not.
+    script(
+        &bobs.join("bin/claude"),
+        &format!("#!/bin/sh\n{TOOL_CALLS}{claude}")
+            .replace("STEP", "")
+            .replace(r#""status":"connected""#, r#""status":"failed""#),
+    );
+    let retry = f
+        .bob
+        .post(&format!("/runs/{}/retry", id(&run)), json!({}))
+        .await;
+    finish(start(&bobs, &reef_key)).await;
+    let status = f.status(id(&retry)).await;
+    assert_eq!(status["status"], "failed");
+    assert_eq!(
+        status["failure_reason"],
+        "Claude Code could not reach the Makria tools"
+    );
+    f.finish().await;
+}
+
 /// Commit something else to the checkout without running its hooks or filters.
 fn commit_more(f: &mut Fixture, change: impl Fn(&Path, &dyn Fn(&[&str]) -> String)) {
     let checkout = f.dir.join("checkout");

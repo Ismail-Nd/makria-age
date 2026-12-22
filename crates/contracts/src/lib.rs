@@ -301,6 +301,9 @@ pub struct RunAssignment {
     /// Glob patterns the agent may modify inside the repo.
     #[serde(default)]
     pub writable_paths: Vec<String>,
+    /// Makria tools the owner allows. The Studio enforces the same list.
+    #[serde(default)]
+    pub tools: Vec<String>,
     pub limits: RunLimits,
     /// Short-lived token for the Makria MCP server / Studio agent API (never logged).
     pub run_token: String,
@@ -509,6 +512,7 @@ mod tests {
             prompt: "task".into(),
             repo: Some("https://github.com/example/game".into()),
             writable_paths: vec!["scenes/world/**".into()],
+            tools: vec!["read_artifact".into()],
             limits: RunLimits::default(),
             run_token: "secret".into(),
             studio_url: "http://localhost:8080".into(),

@@ -1,6 +1,6 @@
 # Security — Requirements & Threat Model (Phase 0)
 
-> Local development boundary — The worker secret can claim across projects. The owner filter selects work and does not authenticate members. Keep this server private. The runner clears inherited credentials, passes a scoped token to Codex and MCP, disables shell tools, uses a temporary read-only workspace and restricts MCP to knowledge operations. This is not container isolation. Only use trusted tasks. Assistant text is shared with the project.
+> Local development boundary — The shared worker secret can claim across projects, and its owner filter does not authenticate members. Members should use their own runner key instead. Keep this server private. The runner clears inherited credentials, passes a scoped token to the harness and MCP, disables shell tools, uses a temporary read-only workspace and restricts MCP to knowledge operations. This is not container isolation. Only use trusted tasks. Assistant text is shared with the project.
 
 Status: **Proposed** · Date: 2026-12-19
 
@@ -53,3 +53,7 @@ GitHub sign-in uses the system browser. Studio returns a one-use, one-minute cod
 ## Repository runs
 
 Repository runs require Linux and bubblewrap and refuse to start otherwise. The harness sees its own sign-in file and the host network, but not the home directory, Studio credentials or Git metadata. Checks have no network. The runner treats everything a sandbox leaves behind as hostile and never lets Git open a repository planted there. Memory, process and disk limits are not enforced. See [E1 evidence](validation/E1.md).
+
+## Runner keys and personal agents
+
+A runner key claims only its member's runs. Studio stores its hash, and creating a new key replaces the old one. The key appears once in the desktop because its owner has to copy it. Anyone who holds it receives that member's queued tasks, including the attached documents and the agent's instructions. Instructions are visible to the agent's owner and to administrators. Studio enforces the tool list of the version a run started with and records refused calls. The exact task text of a run is stored and visible to project members. Replacing a key stops new claims, not a run that already started: cancel that run.

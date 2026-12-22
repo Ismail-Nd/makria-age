@@ -66,15 +66,19 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | GET | `/artifacts/{id}/versions/{number}` | POST to its `/propose`, `/approve` or `/reject` action |
 | GET | `/projects/{p}/events?cursor=0&limit=50`, `/projects/{p}/stream` | Ascending `events` with `next_cursor`. SSE accepts `Last-Event-ID` or `?cursor=` |
 | GET, POST | `/projects/{p}/agents` | Supply `handle`, optional `instructions`, `role_id`, `tools`, `artifact_types_writable`, `harness_preference`, `limits`. Admin-only `writable_paths` enables the configured game repo |
-| POST | `/tasks/{id}/runs` | Owner queues the assigned agent |
+| GET, PATCH | `/agents/{id}` | Owner edits with `expected_version` and any of `instructions`, `tools`, `harness_preference`, `artifact_types_writable`, `limits`, `status`. Administrators can read |
+| POST, DELETE | `/tasks/{id}/documents` | POST `{"artifact_id":"…"}` or DELETE with `/{artifact_id}` appended |
+| POST | `/tasks/{id}/runs`, `/runs/{id}/retry` | Owner queues the assigned agent, or repeats a failed or cancelled run |
+| GET | `/runs/{id}/context` | What the agent was given, opened, found and refused |
+| POST, DELETE | `/projects/{p}/runner-key` | Create or remove your own runner key. The key is returned once |
 | GET | `/runs/{id}`, `/runs/{id}/events` | Status and normalized timeline. Owner can POST `{"answer":"…"}` to `/runs/{id}/answer` |
 
 ## Runner integration
 
-Agent routes are relative to `/api/agent/v1`. The shared worker credential is for trusted development runners. Anyone holding it can claim jobs across projects. Leave it unset to disable claiming.
+Agent routes are relative to `/api/agent/v1`. A member’s runner key claims only that member’s runs. The shared worker credential is for trusted development runners. Anyone holding it can claim jobs across projects. Leave it unset to disable claiming.
 
-- POST `/runs/claim` with `Authorization: Bearer <RUNNER_SHARED_SECRET>` and optional `?owner_member_id=<uuid>`. A claim returns the shared `RunAssignment` directly, or HTTP 204 for an empty queue. Its `studio_url` includes the agent API prefix.
-- For all subsequent requests use `Authorization: Bearer <run_token>`. Tokens expire at the configured wall limit and are revoked on submission, cancellation or failure. The next claim retires expired leases.
+- POST `/runs/claim` with a runner key or `RUNNER_SHARED_SECRET` as the bearer token and optional `?owner_member_id=<uuid>`. A claim returns the shared `RunAssignment` directly, or HTTP 204 for an empty queue. Its `studio_url` includes the agent API prefix.
+- For all subsequent requests use `Authorization: Bearer <run_token>`. Tokens expire at the configured wall limit and are revoked on submission, cancellation or failure. Expired runs are retired every 15 seconds.
 - POST an array of `RunEventRecord` to `/runs/{run_id}/events`. Repeated sequence numbers are ignored.
 - POST to `/runs/{run_id}/tools/{name}`. Use `SearchKnowledge`, `ProposeArtifactVersion`, `AgentMessage` and `AskOwner` for the corresponding snake_case tools. For `read_artifact` send `{"artifact_id":"…","version":1}`. Omitting the version reads the approved head. Search returns an array of `KnowledgeHit`, read and propose return `ArtifactVersionView`, messages return an ID and hop, and owner questions return `awaiting_input`. Poll `GET /runs/{run_id}/answer` for the reply. For proposal, message and question retries, repeat the same `Idempotency-Key` header and payload within the active run.
 - POST `{"success":true,"summary":"…"}` or `{"success":false,"failure_reason":"…"}` to `/runs/{run_id}/complete`. An explicit `status` of `submitted`, `failed` or `cancelled` also works. Successful work awaits human review in `submitted`. A runner cannot mark its own work approved.
@@ -89,13 +93,13 @@ cargo test -p studio -- --nocapture
 
 With `DATABASE_URL` exported, integration tests use real HTTP requests, migrations and an isolated temporary schema. The test user needs permission to create schemas. Without the variable the database test prints a skip notice under `--nocapture` and succeeds. No live GitHub or model credentials are used in tests.
 
-## Run a knowledge task with Codex
+## Run a knowledge task with Codex or Claude Code
 
-Use a trusted local development machine. Build both executables with `cargo build --workspace`. Verify that `codex login status` reports ChatGPT. The runner uses your signed-in CLI and consumes its quota. Use a CLI supporting ephemeral exec, per-tool MCP approvals and `--ignore-user-config`. No model API keys are needed.
+Use a trusted local development machine. Build both executables with `cargo build --workspace`. Sign in to the harness first. For Codex, verify that `codex login status` reports ChatGPT. The runner uses your signed-in CLI and consumes its quota. Use a CLI supporting ephemeral exec, per-tool MCP approvals and `--ignore-user-config`. No model API keys are needed.
 
 1. Open the Studio, create a project and add a personal agent.
 2. Assign it a task such as “Use propose_artifact_version to propose a new note with key QA-1 containing a two-step camera test.”
-3. Choose **Queue run**. In a second terminal at the workspace root, export your local configuration with `set -a; . ./.env; set +a`. Copy the command in the run history dialog. It uses your project membership ID.
+3. Choose **Queue run**. Choose **Connect runner** under **Team & agents**, create a key and follow the two commands shown there.
 4. The runner claims the oldest queued job for that membership and exits after one job. Refresh the timeline. Inspect proposed documents on the project dashboard. Invite a different member with approval rights for an independent decision.
 
 The opt-in command `python3 scripts/check-runner.py` uses a local dev login, creates a new Review lab project, runs Codex once and checks the timeline and unapproved proposal. It leaves the project visible under the alias `makria-test`. Normal Cargo tests never invoke a model.

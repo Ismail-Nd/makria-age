@@ -23,11 +23,20 @@ const MAX_LINE: usize = 1 << 20;
 
 pub struct McpServer<T> {
     tools: T,
+    allowed: Vec<String>,
 }
 
 impl<T: StudioTools> McpServer<T> {
-    pub fn new(tools: T) -> Self {
-        Self { tools }
+    /// Offer only the `allowed` tools. The Studio refuses the others anyway.
+    pub fn new(tools: T, allowed: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            tools,
+            allowed: allowed.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    fn offers(&self, name: &str) -> bool {
+        self.allowed.iter().any(|t| t == name)
     }
 
     /// Serve until `reader` reaches EOF.
@@ -102,7 +111,10 @@ impl<T: StudioTools> McpServer<T> {
         let result = match method {
             "initialize" => Ok(initialize_result(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::tool_definitions() })),
+            "tools/list" => Ok(json!({ "tools": tools::tool_definitions()
+                .into_iter()
+                .filter(|d| d["name"].as_str().is_some_and(|n| self.offers(n)))
+                .collect::<Vec<_>>() })),
             "tools/call" => self.call_tool(&params).await,
             _ => Err((METHOD_NOT_FOUND, format!("method not found: {method}"))),
         };
@@ -118,6 +130,17 @@ impl<T: StudioTools> McpServer<T> {
             .and_then(Value::as_str)
             .ok_or((INVALID_PARAMS, "missing tool name".to_string()))?;
         let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+        if !self.offers(name) {
+            if !tools::TOOL_NAMES.contains(&name) {
+                return Err((INVALID_PARAMS, format!("unknown tool: {name}")));
+            }
+            // The Studio refuses it too, and keeps a record that the owner can see.
+            let refused = match self.tools.call(name, args).await {
+                Err(e @ ToolError::Rejected { .. }) => e,
+                _ => ToolError::InvalidArguments(format!("{name} is not allowed for this agent")),
+            };
+            return Ok(tool_error_result(&refused));
+        }
         let payload = match tools::validate_arguments(name, args) {
             Ok(Some(payload)) => payload,
             Ok(None) => return Err((INVALID_PARAMS, format!("unknown tool: {name}"))),
@@ -192,7 +215,7 @@ mod tests {
         }
         let (client, server_end) = tokio::io::duplex(1 << 16);
         let (server_read, server_write) = tokio::io::split(server_end);
-        let server = McpServer::new(mock);
+        let server = McpServer::new(mock, tools::TOOL_NAMES);
         let srv = tokio::spawn(async move {
             server
                 .serve(BufReader::new(server_read), server_write)
@@ -281,7 +304,7 @@ mod tests {
                 message: "permission_denied: run is not active".into(),
             }),
         );
-        let server = McpServer::new(mock.clone());
+        let server = McpServer::new(mock.clone(), tools::TOOL_NAMES);
         let resp = server
             .handle_line(r#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"ask_owner","arguments":{"question":"Which biome first?"}}}"#)
             .await

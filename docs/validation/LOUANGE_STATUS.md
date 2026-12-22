@@ -5,16 +5,19 @@ Updated 2026-12-22. Each package has its own branch and pull request. Ismail mer
 ## Finished
 
 - **A1** desktop identity — [pull request 1](https://github.com/Ismail-Nd/makria-age/pull/1), [evidence](A1.md)
-- **C1a** single-computer pilot — `age/c1a-two-identity-pilot`, [evidence](C1a.md). Based on A1, so merge A1 first.
+- **C1a** single-computer pilot — [pull request 2](https://github.com/Ismail-Nd/makria-age/pull/2), [evidence](C1a.md)
+- **E1** safe worktrees — [pull request 3](https://github.com/Ismail-Nd/makria-age/pull/3), [evidence](E1.md)
+- **D1** personal agents — `age/d1-personal-agents`, [evidence](D1.md)
+
+Merge in this order. Each branch contains the one before it.
 
 ## In progress
 
-- **E1** safe worktrees — `age/e1-safe-worktrees`
+- **D2** events, dependency requests, version checks, human escalation — `age/d2-coordination`
 
 ## Next
 
-- Stack 1: D1, then D2
-- Stack 2: E2, after E1, D1 and D2
+- **E2** reviewed branches and pull requests, after D2
 
 ## Needs a person
 

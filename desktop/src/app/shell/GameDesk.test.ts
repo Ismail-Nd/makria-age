@@ -166,6 +166,19 @@ const task = {
   status: "in_progress",
   assignee_member_id: "me",
   dependencies: [],
+  documents: [],
+};
+const failedRun = {
+  id: "run-1",
+  title: "Lookout",
+  status: "failed",
+  owner: "me",
+  agent: "builder",
+  task: "first",
+  question: "",
+  summary: "time limit reached",
+  attempt: 1,
+  retried: false,
 };
 async function openDesk(
   page: string,
@@ -198,12 +211,38 @@ async function openDesk(
           { id: "role-1", name: "Designer" },
           { id: "role-2", name: "Reviewer" },
         ],
-        agents: [{ id: "bot", handle: "builder", owner: "me" }],
-        runs: [],
+        agents: [
+          { id: "bot", handle: "builder", owner: "me", status: "active" },
+          { id: "old", handle: "resting", owner: "you", status: "paused" },
+        ],
+        runs: [failedRun, { ...failedRun, id: "run-2", retried: true }],
         activity: [],
         docs: [],
       };
     if (path === "projects/game/invitations") return { token: "sample" };
+    if (path === "projects/game/runner-key") return { key: "sample-key" };
+    if (path.endsWith("/events")) return [];
+    if (path.endsWith("/context"))
+      return {
+        attempt: 1,
+        config_version: 2,
+        limits: { max_turns: 40, max_wall_minutes: 30 },
+        sources: [],
+        denials: [],
+      };
+    if (path === "agents/bot")
+      return {
+        id: "bot",
+        handle: "builder",
+        owner: "me",
+        status: "active",
+        version: 2,
+        instructions: "Keep it small",
+        tools: ["read_artifact"],
+        harness_preference: ["codex"],
+        writable_paths: [],
+        limits: { max_turns: 40, max_wall_minutes: 30 },
+      };
     return {};
   });
   const host = document.createElement("div");
@@ -431,4 +470,62 @@ it("hides role changes from members who cannot make them", async () => {
   expect(
     document.querySelector('[aria-label="Change roles for Sam"]'),
   ).toBeNull();
+});
+
+it("saves agent settings against the version that was opened", async () => {
+  const requests = await openDesk("Team & agents");
+  expect(
+    document.querySelector('[aria-label="Settings for @resting"]'),
+  ).toBeNull();
+  await clickButton("Settings for @builder");
+  dialog()!.querySelector<HTMLTextAreaElement>("textarea")!.value = "Go big";
+  await clickButton("Save");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "agents/bot",
+    method: "PATCH",
+    body: {
+      expected_version: 2,
+      status: "active",
+      instructions: "Go big",
+      harness_preference: ["codex"],
+      tools: ["read_artifact"],
+      limits: { max_turns: 40, max_wall_minutes: 30 },
+    },
+  });
+});
+
+it("retries a failed run once and never offers a paused agent", async () => {
+  const requests = await openDesk("Team & agents", undefined, [
+    { ...task, assignee_member_id: null, assignee_agent_id: "bot" } as never,
+  ]);
+  const history = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Run history: Lookout @builder"]',
+    ),
+  ];
+  await act(async () => history[1].click());
+  expect(dialog()!.textContent).not.toContain("Retry");
+  await escape();
+  await act(async () => history[0].click());
+  await clickButton("Retry");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "runs/run-1/retry",
+    method: "POST",
+    body: {},
+  });
+  await clickButton("Tasks");
+  await clickButton("New task");
+  await clickButton("Assign to: Unassigned");
+  expect(document.body.textContent).not.toContain("@resting");
+});
+
+it("shows a runner key once", async () => {
+  await openDesk("Team & agents");
+  await clickButton("Connect runner");
+  expect(document.querySelector('[value="sample-key"]')).toBeNull();
+  await clickButton("Create key");
+  expect(document.querySelector('[value="sample-key"]')).toBeTruthy();
+  await escape();
+  await clickButton("Connect runner");
+  expect(document.querySelector('[value="sample-key"]')).toBeNull();
 });
