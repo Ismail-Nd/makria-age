@@ -146,6 +146,7 @@ impl RunStatus {
                 | (Running, Cancelled)
                 | (AwaitingInput, Cancelled)
                 | (AwaitingInput, Failed)
+                | (AwaitingInput, Submitted)
                 | (Submitted, Completed)
                 | (Submitted, Failed)
         )
@@ -264,7 +265,7 @@ impl AgentMessage {
         if self.body.chars().count() > MESSAGE_BODY_MAX_CHARS {
             return Err(format!("body exceeds {MESSAGE_BODY_MAX_CHARS} characters"));
         }
-        if self.to_agent.trim().is_empty() {
+        if self.to_agent.trim().is_empty() || self.to_agent.contains('\0') {
             return Err("to_agent must not be empty".into());
         }
         Ok(())
@@ -453,6 +454,15 @@ impl RequestDependency {
         }
         if self.title.trim().is_empty() || self.title.chars().count() > 200 {
             return Err("title must have 1 to 200 characters".into());
+        }
+        if self
+            .title
+            .contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err("title must be one line".into());
+        }
+        if self.to_agent.contains('\0') {
+            return Err("to_agent must be text".into());
         }
         if self.needs.trim().is_empty() || self.needs.chars().count() > MESSAGE_BODY_MAX_CHARS {
             return Err(format!(

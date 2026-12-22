@@ -552,7 +552,10 @@ function TeamWorkspace({
         base_version: doc.version,
       });
     if (modal === "Run history" && run)
-      return void mutate("runs/" + run.id + "/answer", values);
+      return void mutate("runs/" + run.id + "/answer", {
+        ...values,
+        question: run.question,
+      });
     if (modal === "Add dependency" && task)
       return void mutate("tasks/" + task.id + "/dependencies", values);
     if (modal === "Accept request" && request)
@@ -1056,6 +1059,7 @@ function TeamWorkspace({
                       notices={desk.notices ?? []}
                       tasks={desk.tasks}
                       busy={busy}
+                      canAccept={!!can("task.create")}
                       onAnswer={history}
                       onDiscuss={discuss}
                       onDecide={(r, accept) => {
@@ -1554,15 +1558,17 @@ function TeamWorkspace({
                 {task.discussion_closed && (
                   <p>Agents cannot write here until you reopen this.</p>
                 )}
-                <label className="mk-field">
-                  Comment
-                  <textarea
-                    className="age-field"
-                    name="body"
-                    maxLength={2000}
-                    required
-                  />
-                </label>
+                {can("task.create") && (
+                  <label className="mk-field">
+                    Comment
+                    <textarea
+                      className="age-field"
+                      name="body"
+                      maxLength={2000}
+                      required
+                    />
+                  </label>
+                )}
               </>
             )}
             {modal === "Add document" && (
@@ -1718,6 +1724,72 @@ function TeamWorkspace({
                     </div>
                   </div>
                 )}
+                {task && !!task.dependencies.length && (
+                  <div className="mk-field">
+                    <span>Waits for</span>
+                    <div className="mk-list">
+                      {task.dependencies.map((d) => {
+                        const other = desk?.tasks.find((x) => x.id === d);
+                        const title = other ? other.key + " " + other.title : d;
+                        return (
+                          <div className="mk-row" key={d}>
+                            <span className="mk-item">{title}</span>
+                            {other && <Status value={other.status} />}
+                            {can("task.create") && (
+                              <button
+                                className="age-button"
+                                data-variant="ghost"
+                                type="button"
+                                aria-label={"Remove " + title}
+                                disabled={busy}
+                                onClick={() =>
+                                  void mutate(
+                                    "tasks/" + task.id + "/dependencies/" + d,
+                                    {},
+                                    "DELETE",
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {desk?.requests
+                  ?.filter(
+                    (r) =>
+                      r.task === task?.id &&
+                      r.owner !== desk.member &&
+                      (r.asker === desk.member || can("project.admin")),
+                  )
+                  .map((r) => (
+                    <div className="mk-row" key={r.id}>
+                      <span className="mk-item">
+                        {`Asked @${r.to} for “${r.title}”`}
+                      </span>
+                      <button
+                        className="age-button"
+                        data-variant="ghost"
+                        type="button"
+                        aria-label={"Withdraw " + r.title}
+                        disabled={busy}
+                        onClick={() =>
+                          void mutate(
+                            "dependency-requests/" + r.id + "/decline",
+                            {
+                              reason: "Withdrawn",
+                            },
+                          )
+                        }
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+                  ))}
               </>
             )}
             {modal === "Add dependency" && (
@@ -1834,11 +1906,14 @@ function TeamWorkspace({
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void mutate(
-                      "tasks/" + task.id + "/discussion",
-                      { closed: !task.discussion_closed },
-                      "PATCH",
-                    )
+                    // Stays open, so a comment that is being written is not lost.
+                    void perform(async () => {
+                      const closed = !task.discussion_closed;
+                      const path = "tasks/" + task.id + "/discussion";
+                      await api(path, { closed }, "PATCH");
+                      setTask({ ...task, discussion_closed: closed });
+                      if (project) await load(project);
+                    })
                   }
                 >
                   {task.discussion_closed
@@ -1906,7 +1981,8 @@ function TeamWorkspace({
                 (modal !== "Run history" ||
                   (run?.status === "awaiting_input" &&
                     run.owner === desk?.member)) &&
-                (modal !== "Task details" || can("task.create")) && (
+                (!["Task details", "Discussion"].includes(modal) ||
+                  can("task.create")) && (
                   <button
                     className="age-button"
                     data-variant="primary"

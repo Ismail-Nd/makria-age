@@ -205,6 +205,8 @@ async fn records(State(a): State<App>, h: Human, Path(r): Path<Uuid>) -> ResultA
 #[derive(Deserialize)]
 struct Answer {
     answer: String,
+    /// The question this answers. An agent may have asked another one meanwhile.
+    question: Option<String>,
 }
 
 async fn answer(
@@ -219,12 +221,13 @@ async fn answer(
         "UPDATE agent_runs r SET answer=$4,status='running',updated_at=now() FROM agents a
              WHERE r.project_id=$1 AND r.id=$2 AND r.status='awaiting_input' AND r.agent_id=a.id AND
              a.owner_member_id=$3
-             AND lease_expires_at>now() RETURNING r.id",
+             AND lease_expires_at>now() AND ($5::text IS NULL OR r.question=$5) RETURNING r.id",
     )
     .bind(p.id)
     .bind(r)
     .bind(p.member)
     .bind(b.answer)
+    .bind(b.question)
     .fetch_one(&mut *p.tx)
     .await?;
     p.emit("agent.run.answered", "run", r, json!({})).await?;
@@ -595,8 +598,8 @@ async fn complete(
     .bind(p.id)
     .bind(r)
     .bind(wire(next))
-    .bind(b.summary)
-    .bind(b.failure_reason)
+    .bind(b.summary.map(|s| s.replace('\0', "")))
+    .bind(b.failure_reason.map(|s| s.replace('\0', "")))
     .execute(&mut *p.tx)
     .await?;
     if next == RunStatus::Submitted {
@@ -744,6 +747,7 @@ async fn propose(run: &mut Active, b: ProposeArtifactVersion) -> ResultApi<Value
     let (id, kind) = match (b.artifact_id, b.new_artifact) {
         (Some(id), None) => {
             knowledge::current(p, id, b.base_version).await?;
+            seen(p, run.agent, id, b.base_version).await?;
             let kind: String =
                 sqlx::query_scalar("SELECT type FROM artifacts WHERE project_id=$1 AND id=$2")
                     .bind(p.id)
@@ -777,6 +781,27 @@ async fn propose(run: &mut Active, b: ProposeArtifactVersion) -> ResultApi<Value
     Ok(json!(
         knowledge::read(p, id, Some(decode(v["version"].clone())?)).await?
     ))
+}
+
+/// An edit replaces the whole text, so the agent must have had the version it names.
+async fn seen(p: &mut Project, agent: Uuid, id: Uuid, base: Option<i32>) -> ResultApi<()> {
+    let seen: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM artifacts WHERE project_id=$1 AND id=$3)
+             OR EXISTS(SELECT FROM run_sources s JOIN agent_runs r ON r.id=s.run_id WHERE r.project_id=$1
+                 AND r.agent_id=$2 AND s.kind='document' AND s.ref_id=$3 AND s.version=$4)
+             OR EXISTS(SELECT FROM artifact_versions WHERE artifact_id=$3 AND version=$4 AND author_agent_id=$2)",
+    )
+    .bind(p.id)
+    .bind(agent)
+    .bind(id)
+    .bind(base)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if seen {
+        Ok(())
+    } else {
+        Err(Error(StatusCode::CONFLICT, "read_this_version_first"))
+    }
 }
 
 async fn message(run: &mut Active, b: AgentMessage) -> ResultApi<Value> {

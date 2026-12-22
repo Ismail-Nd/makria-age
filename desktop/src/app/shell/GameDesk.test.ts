@@ -585,15 +585,58 @@ it("puts agent requests, questions and stalled discussions in front of their own
   await clickButton("Answer: Lookout");
   dialog()!.querySelector<HTMLInputElement>('[name="answer"]')!.value = "Ten";
   await clickButton("Save");
-  sent("runs/run-1/answer", { answer: "Ten" });
+  sent("runs/run-1/answer", {
+    answer: "Ten",
+    question: "How high?",
+  });
 
   await clickButton("Discuss: Lookout");
   expect(dialog()!.textContent).toContain("@builder to @resting · Agent");
   dialog()!.querySelector("textarea")!.value = "Ten meters";
   await clickButton("Send");
   sent("tasks/first/comments", { body: "Ten meters" });
+  dialog()!.querySelector("textarea")!.value = "Half written";
   await clickButton("Close for agents");
   sent("tasks/first/discussion", { closed: true }, "PATCH");
+  expect(dialog()!.querySelector("textarea")!.value).toBe("Half written");
+  expect(dialog()!.textContent).toContain("Reopen for agents");
+});
+
+it("removes a dependency and withdraws a request", async () => {
+  inbox = {
+    requests: [
+      {
+        id: "ask",
+        title: "Sky",
+        needs: "Blue",
+        task: "first",
+        from: "builder",
+        to: "resting",
+        owner: "you",
+        asker: "me",
+      },
+    ],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Tasks", undefined, [
+    { ...task, dependencies: ["second"] },
+    { ...task, id: "second", key: "T-2", title: "Bridge", status: "cancelled" },
+  ]);
+  const open = () => clickButton("Task details: T-1 Lookout");
+  await open();
+  await clickButton("Remove T-2 Bridge");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "tasks/first/dependencies/second",
+    method: "DELETE",
+    body: {},
+  });
+  await open();
+  await clickButton("Withdraw Sky");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "dependency-requests/ask/decline",
+    method: "POST",
+    body: { reason: "Withdrawn" },
+  });
 });
 
 it("does not queue a blocked task", async () => {

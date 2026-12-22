@@ -337,17 +337,30 @@ impl HttpStudioTools {
     }
 }
 
+const RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 /// How often to look for the owner's answer.
 const ANSWER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl StudioTools for HttpStudioTools {
     async fn call(&self, tool: &str, payload: Value) -> Result<Value, ToolError> {
-        let request = self
-            .http
-            .post(self.config.tool_url(tool))
-            .header("Idempotency-Key", Uuid::new_v4().to_string())
-            .json(&payload);
-        let result = self.send(request).await?;
+        // The Studio answers a repeated key with the first result, so a lost reply is safe to ask
+        // for again. Without it nobody would wait for the owner's answer.
+        let key = Uuid::new_v4().to_string();
+        let mut attempt = 1;
+        let result = loop {
+            let request = self
+                .http
+                .post(self.config.tool_url(tool))
+                .header("Idempotency-Key", &key)
+                .json(&payload);
+            match self.send(request).await {
+                Err(ToolError::Transport(_)) if attempt < 3 => {
+                    tokio::time::sleep(RETRY * attempt).await;
+                    attempt += 1;
+                }
+                result => break result?,
+            }
+        };
         if tool == ASK_OWNER && result["status"] == "awaiting_input" {
             return self.owner_answer().await;
         }
@@ -630,6 +643,45 @@ mod tests {
             .unwrap();
         assert_eq!(v["run_status"], "awaiting_input");
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_is_asked_for_again_with_the_same_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let studio_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut keys = vec![];
+            for reply in ["", r#"{"answered":true}"#] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = String::new();
+                while !request.ends_with('}') {
+                    let mut buffer = [0; 1024];
+                    let n = stream.read(&mut buffer).await.unwrap();
+                    request += std::str::from_utf8(&buffer[..n]).unwrap();
+                }
+                let key = |l: &&str| l.to_ascii_lowercase().starts_with("idempotency-key:");
+                keys.push(request.lines().find(key).unwrap().to_owned());
+                if !reply.is_empty() {
+                    let reply = http_response("200 OK", reply);
+                    stream.write_all(reply.as_bytes()).await.unwrap();
+                }
+            }
+            keys
+        });
+        let tools = HttpStudioTools::new(StudioConfig {
+            studio_url,
+            run_id: Uuid::new_v4(),
+            run_token: Secret::new("rt_token_value"),
+        })
+        .unwrap();
+        let answer = tools
+            .call(ASK_OWNER, json!({"question":"q"}))
+            .await
+            .unwrap();
+        assert_eq!(answer["answered"], true);
+        let keys = server.await.unwrap();
+        assert_eq!(keys[0], keys[1]);
     }
 
     #[test]
