@@ -28,6 +28,8 @@ use uuid::Uuid;
 
 const MAX_FILE_BYTES: u64 = 25 << 20;
 const MAX_ENTRIES: usize = 500_000;
+/// What was last read from a remote. Used only while holding the global lock.
+const FETCHED: &str = "refs/age/remote";
 const MAX_GIT_OUTPUT: u64 = 256 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +66,18 @@ async fn git_with(
     input: &[u8],
     limit: u64,
 ) -> Result<Vec<u8>> {
+    git_as(dir, work, args, input, limit, vec![]).await
+}
+
+/// `sign_in` is only for the member's own remote. It is empty for everything else.
+async fn git_as(
+    dir: &Path,
+    work: Option<(&Path, &Path)>,
+    args: &[&str],
+    input: &[u8],
+    limit: u64,
+    sign_in: Vec<(&'static str, std::ffi::OsString)>,
+) -> Result<Vec<u8>> {
     let mut cmd = Command::new("git");
     cmd.env_clear();
     if let Some(path) = std::env::var_os("PATH") {
@@ -85,6 +99,7 @@ async fn git_with(
     ] {
         cmd.env(name, value);
     }
+    cmd.envs(sign_in);
     cmd.arg("--git-dir").arg(dir);
     if let Some((tree, index)) = work {
         cmd.arg("--work-tree")
@@ -523,6 +538,92 @@ impl State {
         })
     }
 
+    /// Create the reviewed branch on the remote. Never forces, and never sends commits that
+    /// the remote's target branch does not have, except the reviewed one.
+    pub async fn push(
+        &self,
+        repo: &str,
+        remote: &str,
+        run: Uuid,
+        target: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<()> {
+        let mirror = self.mirror(repo)?;
+        let _global = lock(&self.root.join("lock")).await?;
+        let local = git(&mirror, None, &["rev-parse", "--verify", &branch(run)]).await;
+        if local.and_then(text).ok().as_deref() != Some(head) {
+            return Err("this computer does not have the reviewed commit".into());
+        }
+        self.fetch(&mirror, remote, &format!("refs/heads/{target}"))
+            .await?;
+        git(
+            &mirror,
+            None,
+            &["merge-base", "--is-ancestor", base, FETCHED],
+        )
+        .await
+        .map_err(|_| {
+            format!("the change starts from a commit that is not on {target}, push that first")
+        })?;
+        let to = format!("{head}:{}", branch(run));
+        remote_git(&mirror, &["push", "-q", "--no-verify", remote, &to])
+            .await
+            .map_err(|_| "the branch could not be pushed")?;
+        Ok(())
+    }
+
+    /// Check on this computer that a pull request is the commit and the diff people reviewed.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn compare(
+        &self,
+        repo: &str,
+        remote: &str,
+        pull: u64,
+        base: &str,
+        head: &str,
+        files: &[ChangedFile],
+        diff: &str,
+    ) -> Result<()> {
+        let mirror = self.mirror(repo)?;
+        let _global = lock(&self.root.join("lock")).await?;
+        private_dir(&mirror)?;
+        unstick(&mirror);
+        git(&mirror, None, &["init", "-q", "--bare", "--template="]).await?;
+        self.fetch(&mirror, remote, &format!("refs/pull/{pull}/head"))
+            .await?;
+        let shown = git(&mirror, None, &["rev-parse", FETCHED]).await?;
+        if text(shown)? != head {
+            return Err("the pull request no longer matches the reviewed commit".into());
+        }
+        let parents = git(&mirror, None, &["log", "-1", "--format=%P", head]).await?;
+        if text(parents)? != base {
+            return Err("the reviewed commit does not follow its base".into());
+        }
+        let (real_files, real_diff) = describe(&mirror, base, head).await?;
+        if real_files != files || real_diff != diff {
+            return Err("the commit differs from what was reviewed, do not merge it".into());
+        }
+        Ok(())
+    }
+
+    async fn fetch(&self, mirror: &Path, remote: &str, name: &str) -> Result<()> {
+        let to = format!("+{name}:{FETCHED}");
+        let args = [
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            remote,
+            &to,
+        ];
+        remote_git(mirror, &args)
+            .await
+            .map_err(|_| "the remote repository could not be read")?;
+        Ok(())
+    }
+
     pub fn submitted(&self, work: &mut Workspace) -> Result<()> {
         work.journal.phase = Phase::Submitted;
         self.write(&work.journal)
@@ -615,6 +716,83 @@ async fn snapshot(mirror: &Path, path: &Path, index: &Path, base: &str) -> Resul
     text(git(mirror, work, &["write-tree"]).await?)
 }
 
+/// Files and diff between two commits or trees, exactly as they are shown for review.
+async fn describe(mirror: &Path, from: &str, to: &str) -> Result<(Vec<ChangedFile>, String)> {
+    let trees = [from, to];
+    let diff_tree = |options: &[&'static str]| -> Vec<&str> {
+        let fixed = ["diff-tree", "-r", "--no-renames"];
+        fixed
+            .into_iter()
+            .chain(options.iter().copied())
+            .chain(trees)
+            .collect()
+    };
+    let raw = git(mirror, None, &diff_tree(&["--raw", "-z"])).await?;
+    let mut files = vec![];
+    for pair in fields(&raw)?.chunks(2) {
+        let [meta, path] = pair else {
+            return Err("unexpected Git output".into());
+        };
+        let meta: Vec<_> = meta.trim_start_matches(':').split(' ').collect();
+        if meta[..2].iter().any(|m| matches!(*m, "120000" | "160000")) {
+            return Err(format!(
+                "{}: symlinks and submodules are not allowed",
+                path.escape_debug()
+            )
+            .into());
+        }
+        files.push(ChangedFile {
+            path: path.to_string(),
+            change: match meta[4] {
+                "A" => ChangeKind::Added,
+                "D" => ChangeKind::Deleted,
+                _ => ChangeKind::Modified,
+            },
+            binary: false,
+            additions: 0,
+            deletions: 0,
+        });
+    }
+    if files.len() > contracts::change::MAX_FILES {
+        return Err("the agent changed too many files".into());
+    }
+    let stats = git(mirror, None, &diff_tree(&["--numstat", "-z"])).await?;
+    let stats = fields(&stats)?;
+    for (file, stat) in files.iter_mut().zip(&stats) {
+        let mut parts = stat.splitn(3, '\t');
+        let (add, delete) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if parts.next() != Some(&file.path) {
+            return Err("unexpected Git output".into());
+        }
+        file.binary = add == "-";
+        file.additions = add.parse().unwrap_or(0);
+        file.deletions = delete.parse().unwrap_or(0);
+    }
+    let diff = git_with(
+        mirror,
+        None,
+        &diff_tree(&["-p", "--no-ext-diff", "--no-textconv", "--full-index"]),
+        b"",
+        contracts::change::MAX_DIFF_BYTES as u64,
+    )
+    .await?;
+    let diff = String::from_utf8(diff).map_err(|_| "changed text is not UTF-8")?;
+    Ok((files, diff))
+}
+
+/// Git with the member's own sign-in, through `gh` for HTTPS and the agent for SSH.
+async fn remote_git(mirror: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let helper = [
+        "-c",
+        "credential.helper=!gh auth git-credential",
+        "-c",
+        "protocol.ext.allow=never",
+    ];
+    let all: Vec<_> = helper.iter().chain(args).copied().collect();
+    let sign_in = crate::integrate::sign_in();
+    git_as(mirror, None, &all, b"", MAX_GIT_OUTPUT, sign_in).await
+}
+
 impl Workspace {
     /// Turn approved globs into the directories a sandbox may write, refusing symlinks.
     pub fn writable(&self, globs: &[String]) -> Result<Vec<PathBuf>> {
@@ -655,44 +833,9 @@ impl Workspace {
         if tree == self.base_tree {
             return Err("the agent made no changes".into());
         }
-        let trees = [self.base_tree.as_str(), tree.as_str()];
-        let diff_tree = |options: &[&'static str]| -> Vec<&str> {
-            let fixed = ["diff-tree", "-r", "--no-renames"];
-            fixed
-                .into_iter()
-                .chain(options.iter().copied())
-                .chain(trees)
-                .collect()
-        };
-        let raw = git(&self.mirror, None, &diff_tree(&["--raw", "-z"])).await?;
-        let mut files = vec![];
-        for pair in fields(&raw)?.chunks(2) {
-            let [meta, path] = pair else {
-                return Err("unexpected Git output".into());
-            };
-            let meta: Vec<_> = meta.trim_start_matches(':').split(' ').collect();
-            if meta[..2].iter().any(|m| matches!(*m, "120000" | "160000")) {
-                return Err(format!(
-                    "{}: symlinks and submodules are not allowed",
-                    path.escape_debug()
-                )
-                .into());
-            }
-            check_path(path, writable)?;
-            files.push(ChangedFile {
-                path: path.to_string(),
-                change: match meta[4] {
-                    "A" => ChangeKind::Added,
-                    "D" => ChangeKind::Deleted,
-                    _ => ChangeKind::Modified,
-                },
-                binary: false,
-                additions: 0,
-                deletions: 0,
-            });
-        }
-        if files.len() > contracts::change::MAX_FILES {
-            return Err("the agent changed too many files".into());
+        let (files, diff) = describe(&self.mirror, &self.base_tree, &tree).await?;
+        for file in &files {
+            check_path(&file.path, writable)?;
         }
         let names = git(
             &self.mirror,
@@ -702,31 +845,7 @@ impl Workspace {
         .await?;
         check_case(&fields(&names)?, &files)?;
         self.check_filters(&index, &files).await?;
-        let stats = git(&self.mirror, None, &diff_tree(&["--numstat", "-z"])).await?;
-        let stats = fields(&stats)?;
-        for (file, stat) in files.iter_mut().zip(&stats) {
-            let mut parts = stat.splitn(3, '\t');
-            let (add, delete) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-            if parts.next() != Some(&file.path) {
-                return Err("unexpected Git output".into());
-            }
-            file.binary = add == "-";
-            file.additions = add.parse().unwrap_or(0);
-            file.deletions = delete.parse().unwrap_or(0);
-        }
-        let diff = git_with(
-            &self.mirror,
-            None,
-            &diff_tree(&["-p", "--no-ext-diff", "--no-textconv", "--full-index"]),
-            b"",
-            contracts::change::MAX_DIFF_BYTES as u64,
-        )
-        .await?;
-        Ok(Changes {
-            diff: String::from_utf8(diff).map_err(|_| "changed text is not UTF-8")?,
-            files,
-            tree,
-        })
+        Ok(Changes { files, diff, tree })
     }
 
     // Git skips some entries silently. Refuse them here, without following any link.

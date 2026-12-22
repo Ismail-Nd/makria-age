@@ -261,7 +261,7 @@ async fn cancel(State(a): State<App>, h: Human, Path(r): Path<Uuid>) -> ResultAp
     p.finish(v).await
 }
 
-fn bearer(headers: &HeaderMap) -> ResultApi<&str> {
+pub fn bearer(headers: &HeaderMap) -> ResultApi<&str> {
     headers
         .get("authorization")
         .and_then(|h| h.to_str().ok())

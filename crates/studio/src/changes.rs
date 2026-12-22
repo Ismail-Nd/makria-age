@@ -1,4 +1,4 @@
-//! Code changes produced by agent runs. A decision is only recorded, nothing is merged.
+//! Code changes produced by agent runs. A decision is only recorded, see `integrations` for merging.
 use super::*;
 use contracts::{RunStatus, change::ChangeSubmission};
 
@@ -92,9 +92,12 @@ pub async fn submit(
 }
 
 const SUMMARY: &str = "SELECT to_jsonb(c)-'digest'-'diff'-'project_id'||jsonb_build_object(
-    'title',t.title,'task_id',t.id,'agent',a.handle,'owner',a.owner_member_id,'run_status',r.status)
+    'title',t.title,'task_id',t.id,'task_key',t.key,'agent',a.handle,'owner',a.owner_member_id,
+    'run_status',r.status,'reviewer',u.name,'integration',to_jsonb(i)-'run_id'-'project_id')
     FROM run_changes c JOIN agent_runs r ON r.id=c.run_id JOIN agents a ON a.id=r.agent_id
-    JOIN tasks t ON t.id=r.task_id WHERE c.project_id=$1";
+    JOIN tasks t ON t.id=r.task_id LEFT JOIN integrations i ON i.run_id=c.run_id
+    LEFT JOIN project_members m ON m.id=c.reviewer_member_id LEFT JOIN users u ON u.id=m.user_id
+    WHERE c.project_id=$1";
 
 pub async fn recent(p: &mut Project) -> ResultApi<Vec<Value>> {
     Ok(

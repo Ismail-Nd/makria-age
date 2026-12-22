@@ -25,7 +25,7 @@ echo '{"type":"turn.completed"}'
 "#;
 const CLAUDE: &str = r#"#!/bin/sh
 prompt=$(cat)
-echo '{"type":"system","subtype":"init","session_id":"fake","apiKeySource":"KEY_SOURCE"}'
+echo '{"type":"system","subtype":"init","session_id":"fake","apiKeySource":"KEY_SOURCE","mcp_servers":[{"name":"makria","status":"connected"}]}'
 printf '%s\n' "$prompt" | sed -n 's/^RUN: //p' > /tmp/script
 sh /tmp/script > /tmp/out 2>&1
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$*"'"}]}}'
@@ -1011,6 +1011,7 @@ async fn claude_code_gets_file_tools_and_never_an_api_key() {
     assert!(
         events.contains("--restricted") && events.contains("--tools Read,Edit,Write,Glob,Grep")
     );
+    assert!(events.contains("--allowedTools mcp__makria__search_knowledge,"));
 
     let keyed = CLAUDE.replace("KEY_SOURCE", "ANTHROPIC_API_KEY");
     script(&f.dir.join("bin/claude"), &keyed);
@@ -1581,5 +1582,420 @@ async fn checks_see_the_committed_files_and_keep_their_verdict() {
     );
     // The fixture commits one real credential file.
     assert!(output.starts_with("[1 credential-like files"));
+    f.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_agent_uses_project_tools_without_the_run_token() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let agent = f
+        .alice
+        .post(
+            &format!("{}/agents", f.project),
+            json!({"handle":"tides","writable_paths":["scripts/*.gd"],"harness_preference":["codex"],
+                "tools":["search_knowledge","ask_owner"]}),
+        )
+        .await;
+    let call = |name: &str, arguments: Value| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}});
+        format!("echo '{request}' | /opt/age/makria-mcp --relay /opt/age/tools.sock")
+    };
+    let run = f
+        .queue(
+            &agent,
+            &format!(
+                "echo '# calm' >> scripts/tide.gd
+                 env | grep -c MAKRIA
+                 {}
+                 {}
+                 {}",
+                call("search_knowledge", json!({"query":"tides"})),
+                call(
+                    "post_message",
+                    json!({"to_agent":"x","type":"answer","refs":[],"body":"y"})
+                ),
+                call("ask_owner", json!({"question":"How calm?"})),
+            ),
+        )
+        .await;
+    let child = f.start_run(&run).await;
+    for _ in 0..200 {
+        if f.status(&run).await["status"] == "awaiting_input" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    f.alice
+        .post(&format!("/runs/{run}/answer"), json!({"answer":"Very"}))
+        .await;
+    let out = finish(child).await;
+    assert!(out.status.success(), "{}", log(&out));
+    let summary = f.status(&run).await["summary"].as_str().unwrap().to_owned();
+    assert!(summary.starts_with("Done. 0 "), "{summary}");
+    assert!(summary.contains("Very"), "{summary}");
+    let context = f.alice.get(&format!("/runs/{run}/context")).await;
+    assert_eq!(context["denials"][0]["tool"], "post_message");
+    assert_eq!(context["denials"].as_array().unwrap().len(), 1);
+    f.finish().await;
+}
+
+/// Enough of GitHub for one repository. Branches, commits and merges are real.
+#[derive(Clone)]
+struct Host {
+    remote: PathBuf,
+    state: std::sync::Arc<std::sync::Mutex<HostState>>,
+}
+#[derive(Default)]
+struct HostState {
+    pulls: Vec<Value>,
+    checks: Vec<Value>,
+}
+impl Host {
+    fn answer(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let mut state = self.state.lock().unwrap();
+        let find = |r: &str| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.remote)
+                .args(["rev-parse", "--verify", "-q", r])
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let refresh = |pull: &mut Value| {
+            let number = &pull["number"];
+            let branch = pull["head"]["ref"].as_str().unwrap();
+            if pull["merged"] == false {
+                let head = find(&format!("refs/heads/{branch}"));
+                git(
+                    &self.remote,
+                    &["update-ref", &format!("refs/pull/{number}/head"), &head],
+                );
+                let range = format!("main..{head}");
+                let commits = git(&self.remote, &["rev-list", "--count", &range]);
+                pull["commits"] = json!(commits.parse::<u32>().unwrap());
+                pull["head"]["sha"] = json!(head);
+            }
+            pull.clone()
+        };
+        let path = path.strip_prefix("/repos/Studio/Harbor/").unwrap();
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        match (method, path.split('/').collect::<Vec<_>>()[..].as_ref()) {
+            ("GET", ["pulls"]) => {
+                let wanted = |p: &&Value| {
+                    query.ends_with(&format!(
+                        "head=Studio:{}",
+                        p["head"]["ref"].as_str().unwrap()
+                    ))
+                };
+                let found: Vec<_> = state.pulls.iter().filter(wanted).collect();
+                (200, json!(found))
+            }
+            ("POST", ["pulls"]) => {
+                let repo = json!({"full_name":"Studio/Harbor"});
+                let number = state.pulls.len() + 1;
+                let mut pull = json!({"number":number,"state":"open","merged":false,
+                    "title":body["title"],"body":body["body"],
+                    "head":{"ref":body["head"],"repo":repo},"base":{"ref":body["base"],"repo":repo}});
+                let pull = refresh(&mut pull);
+                state.pulls.push(pull.clone());
+                (201, pull)
+            }
+            ("GET", ["pulls", n]) => {
+                let n: usize = n.parse().unwrap();
+                (200, refresh(&mut state.pulls[n - 1]))
+            }
+            ("PUT", ["pulls", n, "merge"]) => {
+                let n: usize = n.parse().unwrap();
+                let pull = refresh(&mut state.pulls[n - 1]);
+                let head = pull["head"]["sha"].as_str().unwrap();
+                if body["sha"] != head || pull["merged"] == true {
+                    return (409, json!({"message":"Head branch was modified"}));
+                }
+                let main = find("refs/heads/main");
+                let tree = git(&self.remote, &["merge-tree", "--write-tree", "main", head]);
+                let text = format!(
+                    "{}\n\n{}",
+                    body["commit_title"].as_str().unwrap(),
+                    body["commit_message"].as_str().unwrap()
+                );
+                let args = ["commit-tree", &tree, "-p", &main, "-p", head, "-m", &text];
+                let merge = git(&self.remote, &args);
+                git(&self.remote, &["update-ref", "refs/heads/main", &merge]);
+                let pull = &mut state.pulls[n - 1];
+                pull["merged"] = json!(true);
+                pull["state"] = json!("closed");
+                pull["merge_commit_sha"] = json!(merge);
+                (200, json!({"sha":merge,"merged":true}))
+            }
+            ("GET", ["commits", _, "check-runs"]) => (
+                200,
+                json!({"total_count":state.checks.len(),"check_runs":state.checks}),
+            ),
+            ("GET", ["commits", _, "status"]) => (200, json!({"total_count":0,"statuses":[]})),
+            other => panic!("unexpected request {other:?}"),
+        }
+    }
+    fn checks(&self, checks: &[(&str, &str)]) {
+        let runs = checks.iter().map(|(name, conclusion)| {
+            if conclusion.is_empty() {
+                json!({"name":name,"status":"in_progress","conclusion":null})
+            } else {
+                json!({"name":name,"status":"completed","conclusion":conclusion,
+                    "html_url":"https://github.com/Studio/Harbor/actions/runs/1"})
+            }
+        });
+        self.state.lock().unwrap().checks = runs.collect();
+    }
+    fn main(&self) -> String {
+        git(&self.remote, &["rev-parse", "main"])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_goes_from_task_to_reviewed_merge() {
+    let Some(mut f) = Fixture::start().await else {
+        return;
+    };
+    let remote = f.dir.join("remote.git");
+    let checkout = f.dir.join("checkout");
+    git(
+        &f.dir,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            checkout.to_str().unwrap(),
+            remote.to_str().unwrap(),
+        ],
+    );
+    let host = Host {
+        remote: remote.clone(),
+        state: Default::default(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = host.clone();
+    let app = axum::Router::new().fallback(
+        move |method: axum::http::Method, uri: axum::http::Uri, body: axum::body::Bytes| {
+            let body = serde_json::from_slice(&body).unwrap_or_default();
+            let (status, answer) = served.answer(method.as_str(), &uri.to_string(), &body);
+            async move {
+                (
+                    axum::http::StatusCode::from_u16(status).unwrap(),
+                    axum::Json(answer),
+                )
+            }
+        },
+    );
+    let github = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // gh api -X METHOD PATH [--input -]
+    script(
+        &f.dir.join("bin/gh"),
+        &format!(
+            "#!/bin/sh\n[ -z \"$5\" ] || set -- \"$@\" --data-binary @-\nmethod=$3 path=$4\n\
+             [ -z \"$5\" ] || shift 6\n[ $# -lt 4 ] || shift $#\n\
+             exec curl -sS --fail -X \"$method\" \"$@\" \"http://{address}/$path\"\n"
+        ),
+    );
+    let keys = [
+        f.alice
+            .post(&format!("{}/runner-key", f.project), json!({}))
+            .await,
+        f.bob
+            .post(&format!("{}/runner-key", f.project), json!({}))
+            .await,
+    ];
+    let allow = json!({"branch":"main","remote":remote});
+    let path = format!(
+        "{}:{}",
+        f.dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    // Bob works on another computer: other state, and no checkout is needed to integrate.
+    let bobs = f.dir.join("bob.json");
+    let theirs = json!({"state_dir":f.dir.join("bob-state"),
+        "repositories":{"studio/harbor":{"checkout":"/nonexistent","integrate":allow}}});
+    write(&bobs, &theirs.to_string());
+    let alice = async |f: &Fixture, args: &[&str]| {
+        let mut cmd = f.runner();
+        cmd.env("PATH", &path)
+            .env("AGE_RUNNER_KEY", keys[0]["key"].as_str().unwrap())
+            .args(args);
+        finish(cmd.spawn().unwrap()).await
+    };
+    let bob = async |f: &Fixture, args: &[&str]| {
+        let mut cmd = f.runner();
+        cmd.env("PATH", &path)
+            .env("AGE_RUNNER_CONFIG", &bobs)
+            .env("AGE_RUNNER_KEY", keys[1]["key"].as_str().unwrap())
+            .args(args);
+        finish(cmd.spawn().unwrap()).await
+    };
+    let refused = |out: Output, reason: &str| {
+        assert!(!out.status.success());
+        assert!(log(&out).contains(reason), "{reason}: {}", log(&out));
+    };
+    let start = host.main();
+
+    // The first attempt is rejected with a reason.
+    let agent = f.agent("tides", &["scripts/*.gd"], "codex").await;
+    let first = f.queue(&agent, "echo '# loud' >> scripts/tide.gd").await;
+    assert!(f.run().await.status.success());
+    let change = f.bob.get(&format!("/runs/{first}/change")).await;
+    let task = change["task_id"].as_str().unwrap().to_owned();
+    refused(
+        alice(&f, &["publish", &first]).await,
+        "this change is not approved",
+    );
+    let decide = async |f: &Fixture, run: &str, decision: &str, note: Value| {
+        let head = f.bob.get(&format!("/runs/{run}/change")).await["head_commit"].clone();
+        f.bob
+            .post(
+                &format!("/runs/{run}/change/{decision}"),
+                json!({"head_commit":head,"note":note}),
+            )
+            .await
+    };
+    decide(&f, &first, "reject", json!("Too loud, make it calm")).await;
+
+    // The next run gets the reason and the earlier change, and starts from the base again.
+    let revise = async |f: &Fixture, command: &str| {
+        let body = json!({"description":format!("\nRUN: {command}\n")});
+        let (status, _) = f.alice.send("PATCH", &format!("/tasks/{task}"), body).await;
+        assert_eq!(status, 200);
+        let run = f
+            .alice
+            .post(&format!("/tasks/{task}/runs"), json!({}))
+            .await;
+        let out = f.run().await;
+        assert!(out.status.success(), "{}", log(&out));
+        id(&run).to_owned()
+    };
+    let second = revise(&f, "echo '# calm' >> scripts/tide.gd").await;
+    let context = f.alice.get(&format!("/runs/{second}/context")).await;
+    let prompt = context["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Too loud, make it calm") && prompt.contains("+# loud"));
+    assert!(
+        context["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["kind"] == "review")
+    );
+    refused(
+        alice(&f, &["publish", &first]).await,
+        "this change is not approved",
+    );
+    decide(&f, &second, "approve", Value::Null).await;
+
+    // Nothing leaves this computer before its owner allowed it for the repository.
+    refused(
+        alice(&f, &["publish", &second]).await,
+        "does not allow integration",
+    );
+    f.config["repositories"]["studio/harbor"]["integrate"] = allow.clone();
+    refused(
+        bob(&f, &["integrate", &second]).await,
+        "has no pull request yet",
+    );
+    refused(bob(&f, &["publish", &second]).await, "has no pull request");
+    for _ in 0..2 {
+        let out = alice(&f, &["publish", &second]).await;
+        assert!(out.status.success(), "{}", log(&out));
+    }
+    assert_eq!(host.state.lock().unwrap().pulls.len(), 1);
+    assert_eq!(host.main(), start);
+    let out = alice(&f, &["publish"]).await;
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No approved change"));
+
+    // Missing, unfinished and failed checks all block it.
+    refused(
+        alice(&f, &["integrate", &second]).await,
+        "someone other than the agent's owner",
+    );
+    refused(bob(&f, &["integrate", &second]).await, "no passing check");
+    host.checks(&[("build", ""), ("test", "success")]);
+    refused(bob(&f, &["integrate", &second]).await, "still running");
+    host.checks(&[("build", "failure"), ("test", "success")]);
+    refused(bob(&f, &["integrate", &second]).await, "a check failed");
+    assert_eq!(host.main(), start);
+
+    // A failed build is feedback for a revision too, which replaces the earlier change.
+    let third = revise(&f, "echo '# calm and builds' >> scripts/tide.gd").await;
+    let context = f.alice.get(&format!("/runs/{third}/context")).await;
+    let prompt = context["prompt"].as_str().unwrap();
+    assert!(prompt.contains("Its checks failed: build"), "{prompt}");
+    host.checks(&[("build", "success"), ("docs", "skipped")]);
+    refused(bob(&f, &["integrate", &second]).await, "a newer change");
+    decide(&f, &third, "approve", Value::Null).await;
+    let out = alice(&f, &["publish"]).await;
+    assert!(out.status.success(), "{}", log(&out));
+
+    // Another commit on the branch was never reviewed.
+    let branch = format!("refs/heads/age/run-{third}");
+    let head = git(&remote, &["rev-parse", &branch]);
+    let tree = format!("{head}^{{tree}}");
+    let extra = git(
+        &remote,
+        &["commit-tree", &tree, "-p", &head, "-m", "Sneaky"],
+    );
+    git(&remote, &["update-ref", &branch, &extra]);
+    refused(
+        bob(&f, &["integrate", &third]).await,
+        "no longer matches the reviewed commit",
+    );
+    git(&remote, &["update-ref", &branch, &head]);
+
+    // A diff that does not belong to the commit is noticed on the other computer.
+    let edit = async |f: &Fixture, from: &str, to: &str| {
+        for sql in [
+            "ALTER TABLE run_changes DISABLE TRIGGER run_change_transition".to_owned(),
+            format!("UPDATE run_changes SET diff=replace(diff,'{from}','{to}')"),
+            "ALTER TABLE run_changes ENABLE TRIGGER run_change_transition".to_owned(),
+        ] {
+            sqlx::query(&sql).execute(&f.pool).await.unwrap();
+        }
+    };
+    edit(&f, "calm and builds", "calm and harmless").await;
+    refused(
+        bob(&f, &["integrate", &third]).await,
+        "differs from what was reviewed",
+    );
+    edit(&f, "calm and harmless", "calm and builds").await;
+    assert_eq!(host.main(), start);
+
+    let out = bob(&f, &["integrate", &third]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    let merge = host.main();
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&merge));
+    let tide = git(&remote, &["show", "main:scripts/tide.gd"]);
+    assert!(tide.contains("calm and builds") && !tide.contains("loud"));
+
+    // Everything can be traced, in the Studio and from the merge commit alone.
+    let desk = f.alice.get(&format!("{}/desk", f.project)).await;
+    let changes = desk["changes"].as_array().unwrap();
+    let done = changes.iter().find(|c| c["run_id"] == third).unwrap();
+    assert_eq!(done["task_id"], task);
+    assert_eq!(done["head_commit"], head);
+    assert_eq!(done["reviewer"], "bob");
+    assert_eq!(done["integration"]["pull_request"], 2);
+    assert_eq!(done["integration"]["merge_commit"], merge);
+    assert_eq!(done["integration"]["checks"][0]["name"], "build");
+    assert_eq!(done["integration"]["checks"][0]["result"], "passed");
+    let message = git(&remote, &["log", "-1", "--format=%B%P", "main"]);
+    for part in [
+        done["task_key"].as_str().unwrap(),
+        &third,
+        "Reviewed-by: bob",
+        &head,
+    ] {
+        assert!(message.contains(part), "{message}");
+    }
+    refused(bob(&f, &["integrate", &third]).await, "already merged");
+    github.abort();
     f.finish().await;
 }
