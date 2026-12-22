@@ -1,6 +1,6 @@
 # AGE — Agentic Game Environment by Makria Labs
 
-AGE is a desktop environment for collaborative game development. The sidebar holds shared project pages, agent sessions and scenes. Choose **Overview** to sign in with a local development alias and create, join or switch projects. **Ctrl+Shift+K** toggles the last project panel. Closing a panel returns to the previous preview or conversation. The code icon opens developer tools.
+AGE is a desktop environment for collaborative game development. The sidebar holds shared project pages, agent sessions and scenes. Choose **Overview** to sign in with GitHub or a local development alias and create, join or switch projects. **Ctrl+Shift+K** toggles the last project panel. Closing a panel returns to the previous preview or conversation. The code icon opens developer tools.
 
 ## Build on Linux
 

@@ -5,7 +5,7 @@ import { EmptySession } from "../../src/features/sessions/ui/EmptySession";
 import "../../src/styles/index.css";
 
 // Real AGE screens over sample data. Only native IPC is fake.
-// ?game=<address> plays that browser game. ?light, ?accent, ?long (long folder name), ?empty (no shared projects) and ?clean (no Git changes).
+// ?game=<address> plays that browser game. ?light, ?accent, ?long (long folder name), ?empty (no shared projects) ?github (GitHub sign-in) and ?clean (no Git changes).
 const query = new URLSearchParams(location.search);
 const root = document.documentElement;
 root.classList.toggle("theme-light", query.has("light"));
@@ -103,6 +103,9 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
       return 0;
     case "makria_request": {
       const path = String(args.path);
+      if (path === "sign-in")
+        return { github: query.has("github"), dev: !query.has("github") };
+      if (path.startsWith("login")) return { id: "m1", name: "Sample member" };
       if (path === "projects")
         return query.has("empty")
           ? []
