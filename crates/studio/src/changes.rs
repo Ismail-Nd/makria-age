@@ -60,7 +60,10 @@ pub async fn submit(
     .bind(r)
     .fetch_one(&mut *p.tx)
     .await?;
-    if status != RunStatus::Running || repo.as_ref() != Some(&b.repo) {
+    // A harness may stop waiting for an answer and finish without it.
+    if !matches!(status, RunStatus::Running | RunStatus::AwaitingInput)
+        || repo.as_ref() != Some(&b.repo)
+    {
         return Err(CONFLICT);
     }
     sqlx::query(

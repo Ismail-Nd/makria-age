@@ -8,6 +8,8 @@ BEGIN
     RETURN NEW;
 END $$;
 CREATE TRIGGER task_done BEFORE INSERT OR UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION stamp_done();
+ALTER TABLE task_dependencies ADD linked_at timestamptz NOT NULL DEFAULT '-infinity';
+ALTER TABLE task_dependencies ALTER linked_at SET DEFAULT clock_timestamp();
 -- now() is the start of the transaction, which may have waited for the project lock.
 ALTER TABLE agent_runs ALTER created_at SET DEFAULT clock_timestamp();
 

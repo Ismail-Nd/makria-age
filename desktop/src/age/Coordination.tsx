@@ -8,6 +8,7 @@ export type DependencyRequest = {
   from: string;
   to: string;
   owner: string;
+  asker?: string;
 };
 export type Notice = {
   id: string;
@@ -59,6 +60,7 @@ export function Inbox<Q extends Question, T extends InboxTask>({
   notices,
   tasks,
   busy,
+  canAccept,
   onAnswer,
   onDecide,
   onDiscuss,
@@ -69,6 +71,7 @@ export function Inbox<Q extends Question, T extends InboxTask>({
   notices: Notice[];
   tasks: T[];
   busy: boolean;
+  canAccept: boolean;
   onAnswer: (run: Q) => void;
   onDecide: (request: DependencyRequest, accept: boolean) => void;
   onDiscuss: (task: T) => void;
@@ -119,7 +122,7 @@ export function Inbox<Q extends Question, T extends InboxTask>({
               .filter(Boolean)
               .join(" · ")}
           >
-            {button("Accept", r.title, () => onDecide(r, true))}
+            {canAccept && button("Accept", r.title, () => onDecide(r, true))}
             {button("Decline", r.title, () => onDecide(r, false), "ghost")}
           </Row>
         ))}

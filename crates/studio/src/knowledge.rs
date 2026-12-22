@@ -126,6 +126,10 @@ async fn add(
     Json(b): Json<VersionInput>,
 ) -> ResultApi {
     let mut p = access(&a, h, id, true).await?;
+    // It could never be approved. Say so before someone reviews it.
+    if b.base_version.is_some() {
+        current(&mut p, id, b.base_version).await?;
+    }
     let v = append(
         &mut p,
         id,
