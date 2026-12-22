@@ -1395,6 +1395,7 @@ async fn personal_agents_stay_with_their_owner() {
     assert!(!seen.to_string().contains("Prefer storms"));
 
     // A refused tool is refused, recorded and shown, and never fills the log.
+    status(team.call(&ours, "tools/<b>x", json!({})), 403).await;
     for _ in 0..25 {
         status(
             team.call(&ours, "tools/ask_owner", json!({"question":"May I?"})),
@@ -1402,10 +1403,10 @@ async fn personal_agents_stay_with_their_owner() {
         )
         .await;
     }
-    status(team.call(&ours, "tools/<b>x</b>", json!({})), 403).await;
     let denials = alice.get(&format!("/runs/{}/context", ours.run_id)).await["denials"].clone();
     assert_eq!(denials.as_array().unwrap().len(), 20);
-    assert_eq!(denials[0]["tool"], "ask_owner");
+    assert_eq!(denials[0]["tool"], "unknown tool");
+    assert_eq!(denials[19]["tool"], "ask_owner");
     // One run's token is worthless for another run.
     let mut crossed = ours.clone();
     crossed.run_id = theirs.run_id;
