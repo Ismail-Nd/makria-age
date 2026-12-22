@@ -195,6 +195,7 @@ async function openDesk(
     if (path === "login") return { id: "u1", name: "Sam" };
     if (path === "login/github") return github!();
     if (path === "projects") return [{ id: "game", name: "Ridge" }];
+    if (path === "runs/r9/change") return { diff: "+loud", checks: [] };
     if (path === "projects/game/desk")
       return {
         member: "me",
@@ -636,6 +637,44 @@ it("removes a dependency and withdraws a request", async () => {
     path: "dependency-requests/ask/decline",
     method: "POST",
     body: { reason: "Withdrawn" },
+  });
+});
+
+it("sends the reason with a rejected change", async () => {
+  inbox = {
+    changes: [
+      {
+        run_id: "r9",
+        title: "Calm water",
+        agent: "resting",
+        owner: "you",
+        status: "pending",
+        run_status: "submitted",
+        branch: "age/run-r9",
+        head_commit: "b",
+        files: [],
+        checks: [],
+      },
+    ],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Reviews");
+  const row = document.querySelector<HTMLDetailsElement>("details.mk-doc")!;
+  await act(async () => {
+    row.open = true;
+    row.dispatchEvent(new Event("toggle"));
+  });
+  await clickButton("Reject");
+  dialog()!.querySelector("textarea")!.value = "Too loud";
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((b) => b.textContent === "Reject")!
+      .click(),
+  );
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "runs/r9/change/reject",
+    method: "POST",
+    body: { head_commit: "b", note: "Too loud" },
   });
 });
 

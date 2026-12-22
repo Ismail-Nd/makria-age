@@ -2228,3 +2228,150 @@ async fn agent_text_cannot_pose_as_people_and_requests_do_not_get_stuck() {
     .await;
     f.finish().await;
 }
+
+#[tokio::test]
+async fn only_reviewed_and_checked_changes_are_integrated() {
+    let Some(f) = Fixture::start().await else {
+        return;
+    };
+    let team = Team::start(&f).await;
+    let (owner, reviewer) = (&team.alice, &team.bob);
+    sqlx::query("UPDATE roles SET permissions=permissions||'{pr.merge}' WHERE name='World'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    ok(owner
+        .req("PATCH", &format!("{}/repository", team.p))
+        .json(&json!({"expected":null,"game_repo":"studio/harbor"})))
+    .await;
+    let doc = owner
+        .post(
+            &format!("{}/artifacts", team.p),
+            json!({"artifact_type":"note","key":"SEA-1","title":"Sea","content_md":"One"}),
+        )
+        .await;
+    let doc = doc["artifact"]["id"]
+        .as_str()
+        .or(doc["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let approve = |n: i32| {
+        reviewer
+            .req("POST", &format!("/artifacts/{doc}/versions/{n}/approve"))
+            .json(&json!({}))
+    };
+    ok(approve(1)).await;
+    let (_, task) = team
+        .agent(
+            owner,
+            json!({"handle":"reef","writable_paths":["scenes/world/**"]}),
+            "Calm",
+        )
+        .await;
+    owner
+        .post(
+            &format!("/tasks/{task}/documents"),
+            json!({"artifact_id":doc}),
+        )
+        .await;
+    owner.post(&format!("/tasks/{task}/runs"), json!({})).await;
+    let (theirs, own) = (team.key(reviewer).await, team.key(owner).await);
+    let job = team.take(&own).await;
+    let mut change = code_change(
+        "studio/harbor",
+        "scenes/world/sea.tscn",
+        'b',
+        Some(("passed", 0)),
+    );
+    change["branch"] = json!(format!("age/run-{}", job.run_id));
+    let head = change["head_commit"].clone();
+    ok(team.call(&job, "change", change)).await;
+    ok(team.call(&job, "complete", json!({"success":true}))).await;
+
+    let at = |key: &str, path: &str| {
+        reviewer
+            .http
+            .get(format!("{}/api/agent/v1/changes{path}", f.root))
+            .bearer_auth(key)
+    };
+    let step = |key: &str, name: &str, body: Value| {
+        reviewer
+            .http
+            .post(format!(
+                "{}/api/agent/v1/changes/{}/{name}",
+                f.root, job.run_id
+            ))
+            .bearer_auth(key)
+            .json(&body)
+    };
+    let publish = json!({"pull_request":7,"base_branch":"main","head_commit":head});
+    let checks = |list: Value| json!({"head_commit":head,"checks":list});
+    let merge = json!({"head_commit":head,"merge_commit":"d".repeat(40)});
+    refused(step(&own, "published", publish.clone()), "not_approved").await;
+    reviewer
+        .post(
+            &format!("/runs/{}/change/approve", job.run_id),
+            json!({"head_commit":head}),
+        )
+        .await;
+
+    // The shared secret and run tokens name no person.
+    for key in ["worker", job.run_token.as_str(), "wrong"] {
+        status(at(key, ""), 401).await;
+        status(step(key, "published", publish.clone()), 401).await;
+    }
+    // Only its owner publishes, only somebody else goes further.
+    status(step(&theirs, "published", publish.clone()), 403).await;
+    refused(step(&theirs, "checks", checks(json!([]))), "not_published").await;
+    assert_eq!(ok(at(&theirs, "")).await, json!([]));
+    assert_eq!(ok(at(&own, "")).await[0]["step"], "publish");
+    let mut other = publish.clone();
+    other["head_commit"] = json!("c".repeat(40));
+    status(step(&own, "published", other), 400).await;
+    ok(step(&own, "published", publish.clone())).await;
+    ok(step(&own, "published", publish.clone())).await;
+    assert_eq!(ok(at(&theirs, "")).await[0]["step"], "integrate");
+    status(step(&own, "merged", merge.clone()), 403).await;
+
+    // Nothing merges without a passing check of this commit.
+    refused(step(&theirs, "merged", merge.clone()), "checks_not_passed").await;
+    let check = |result: &str| json!({"name":"build","result":result,"url":null});
+    for list in [
+        json!([]),
+        json!([check("skipped")]),
+        json!([check("passed"), check("pending")]),
+        json!([check("passed"), check("failed")]),
+    ] {
+        assert_eq!(
+            ok(step(&theirs, "checks", checks(list))).await["passed"],
+            false
+        );
+        refused(step(&theirs, "merged", merge.clone()), "checks_not_passed").await;
+    }
+    let script = json!([{"name":"build","result":"passed","url":"javascript:alert(1)"}]);
+    status(step(&theirs, "checks", checks(script)), 400).await;
+    let good = checks(json!([check("passed"), check("skipped")]));
+    assert_eq!(
+        ok(step(&theirs, "checks", good.clone())).await["passed"],
+        true
+    );
+
+    // Another approved document version stops it, until the merge has already happened.
+    owner
+        .post(
+            &format!("/artifacts/{doc}/versions"),
+            json!({"content_md":"Two","base_version":1,"status":"proposed"}),
+        )
+        .await;
+    ok(approve(2)).await;
+    refused(step(&theirs, "checks", good.clone()), "stale_document").await;
+    refused(at(&theirs, &format!("/{}", job.run_id)), "stale_document").await;
+    ok(step(&theirs, "merged", merge.clone())).await;
+    refused(step(&theirs, "merged", merge), "already_merged").await;
+    refused(step(&theirs, "checks", good), "already_merged").await;
+    let changed = sqlx::query("UPDATE integrations SET pull_request=8")
+        .execute(&f.pool)
+        .await;
+    assert!(changed.is_err());
+    f.finish().await;
+}

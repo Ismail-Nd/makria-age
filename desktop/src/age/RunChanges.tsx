@@ -12,6 +12,18 @@ export type RunChange = {
   head_commit: string;
   files: { path: string; change: string; binary: boolean }[];
   checks: { name: string; status: string }[];
+  repo?: string;
+  task_id?: string;
+  task_key?: string;
+  created_at?: string;
+  reviewer?: string | null;
+  note?: string | null;
+  integration?: {
+    pull_request: number;
+    checks: { name: string; result: string; url?: string | null }[] | null;
+    passed: boolean | null;
+    merge_commit: string | null;
+  } | null;
 };
 type Props = {
   changes: RunChange[];
@@ -32,7 +44,7 @@ const visible = (text: string) =>
     (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
   );
 
-/** Agent code changes waiting for a person. A decision is recorded, nothing is merged. */
+/** Agent code changes waiting for a person. A decision is recorded, nothing is merged here. */
 export function RunChanges({ changes, ...props }: Props) {
   return changes.map((change) => (
     <RunChangeRow key={change.run_id} change={change} {...props} />
@@ -157,4 +169,106 @@ function RunChangeRow({
       </div>
     </details>
   );
+}
+
+/** Decided changes, each traced from its task to the commit, review, build and merge. */
+export function ChangeHistory({
+  changes,
+  member,
+  canMerge,
+  command,
+  onOpen,
+}: {
+  changes: RunChange[];
+  member: string;
+  canMerge: boolean;
+  command: string;
+  onOpen: (url: string) => void;
+}) {
+  return changes.map((change) => {
+    const step = change.integration;
+    const replaced = changes.some(
+      (c) =>
+        c.task_id === change.task_id &&
+        (c.created_at ?? "") > (change.created_at ?? ""),
+    );
+    const [state, tone] = step?.merge_commit
+      ? ["Merged", "success"]
+      : change.status === "rejected"
+        ? ["Rejected", "error"]
+        : replaced
+          ? ["Replaced", undefined]
+          : step?.passed === false
+            ? ["Checks not passed", "warning"]
+            : step
+              ? ["Pull request open", undefined]
+              : ["Approved", "success"];
+    const next =
+      change.status !== "approved" || step?.merge_commit || replaced
+        ? undefined
+        : change.owner === member
+          ? !step && "publish"
+          : step && canMerge && "integrate";
+    const link = (text: string, url: string) => (
+      <button className="age-button" onClick={() => onOpen(url)}>
+        {text}
+      </button>
+    );
+    const rows = [
+      ["Task", `${change.task_key ?? ""} ${change.title}`.trim()],
+      ["Run", `${change.run_id} by @${change.agent}`],
+      ["Commit", `${change.head_commit} on ${change.branch}`],
+      [
+        "Review",
+        `${change.status} by ${change.reviewer ?? "a former member"}${change.note ? `: ${change.note}` : ""}`,
+      ],
+      step && ["Pull request", `${change.repo} #${step.pull_request}`],
+      ...(step?.checks ?? []).map((c) => ["Check", `${c.name}: ${c.result}`]),
+      step?.merge_commit && ["Merge", step.merge_commit],
+    ].filter((row) => !!row) as string[][];
+    return (
+      <details className="mk-doc" key={change.run_id}>
+        <summary className="mk-row">
+          <GitCompare />
+          <span className="mk-item">
+            <strong>{change.title}</strong>
+            <span>
+              {[change.task_key, `@${change.agent}`, change.reviewer]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </span>
+          <span className="age-badge" data-tone={tone}>
+            {state}
+          </span>
+          <ChevronRight />
+        </summary>
+        <div className="mk-details">
+          <pre>
+            {rows
+              .map(([name, value]) => `${name}: ${visible(value)}`)
+              .join("\n")}
+          </pre>
+          {next && (
+            <>
+              <p>
+                {next === "publish"
+                  ? "Run this on the computer that made the change to open its pull request."
+                  : "Run this to check the pull request again and merge it."}
+              </p>
+              <pre>{`${command} ${next} ${change.run_id}`}</pre>
+            </>
+          )}
+          {step && (
+            <div className="mk-actions mk-end">
+              {link(
+                "Open pull request",
+                `https://github.com/${change.repo}/pull/${step.pull_request}`,
+              )}
+            </div>
+          )}
+        </div>
+      </details>
+    );
+  });
 }

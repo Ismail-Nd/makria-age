@@ -20,7 +20,11 @@ import {
   type Notice,
   type Remark,
 } from "../../age/Coordination";
-import { RunChanges, type RunChange } from "../../age/RunChanges";
+import {
+  ChangeHistory,
+  RunChanges,
+  type RunChange,
+} from "../../age/RunChanges";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
 import {
@@ -33,6 +37,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Bot,
   Clock,
@@ -291,6 +296,7 @@ function TeamWorkspace({
     [events, setEvents] = useState<RecordItem[]>([]),
     [context, setContext] = useState<RunContext>();
   const [agent, setAgent] = useState<AgentConfig>();
+  const [rejected, setRejected] = useState<RunChange>();
   const [request, setRequest] = useState<DependencyRequest>(),
     [remarks, setRemarks] = useState<Remark[]>([]);
   const [lastSync, setLastSync] = useState<Date>();
@@ -307,6 +313,7 @@ function TeamWorkspace({
   const prefix = "projects/" + project?.id + "/";
   const pending = desk?.docs.filter((d) => d.status === "proposed") ?? [];
   const changes = desk?.changes?.filter((c) => c.status === "pending") ?? [];
+  const decided = desk?.changes?.filter((c) => c.status !== "pending") ?? [];
   const reviews = pending.length + changes.length;
   const open =
     desk?.tasks.filter((t) => !["done", "cancelled"].includes(t.status)) ?? [];
@@ -365,6 +372,7 @@ function TeamWorkspace({
     setContext(undefined);
     setAgent(undefined);
     setRequest(undefined);
+    setRejected(undefined);
     setRemarks([]);
     setQuery("");
     setLastSync(undefined);
@@ -561,6 +569,11 @@ function TeamWorkspace({
     if (modal === "Accept request" && request)
       return void mutate("dependency-requests/" + request.id + "/accept", {
         ...(values.task_id && { task_id: values.task_id }),
+      });
+    if (modal === "Reject change" && rejected)
+      return void mutate("runs/" + rejected.run_id + "/change/reject", {
+        head_commit: rejected.head_commit,
+        note: values.note,
       });
     if (modal === "Decline request" && request)
       return void mutate(
@@ -1140,7 +1153,7 @@ function TeamWorkspace({
                           Personal agent
                         </button>
                       )}
-                      {can("agent.run.own") && (
+                      {(can("agent.run.own") || can("pr.merge")) && (
                         <button
                           className="age-button"
                           onClick={() => show("Connect runner")}
@@ -1265,24 +1278,41 @@ function TeamWorkspace({
                   </>
                 )}
                 {page === "Reviews" && (
-                  <div className="mk-list">
-                    <RunChanges
-                      changes={changes}
-                      member={desk.member}
-                      canReview={!!can("pr.merge")}
-                      busy={busy}
-                      loadChange={(run) => api(`runs/${run}/change`)}
-                      onDecide={(change, decision) =>
-                        void mutate(
-                          `runs/${change.run_id}/change/${decision}`,
-                          {
-                            head_commit: change.head_commit,
-                          },
-                        )
-                      }
-                    />
-                    {(pending.length > 0 || !changes.length) && docs(pending)}
-                  </div>
+                  <>
+                    <div className="mk-list">
+                      <RunChanges
+                        changes={changes}
+                        member={desk.member}
+                        canReview={!!can("pr.merge")}
+                        busy={busy}
+                        loadChange={(run) => api(`runs/${run}/change`)}
+                        onDecide={(change, decision) => {
+                          if (decision === "approve")
+                            return void mutate(
+                              `runs/${change.run_id}/change/approve`,
+                              { head_commit: change.head_commit },
+                            );
+                          show("Reject change");
+                          setRejected(change);
+                        }}
+                      />
+                      {(pending.length > 0 || !changes.length) && docs(pending)}
+                    </div>
+                    {decided.length > 0 && (
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Decided changes</h2>
+                        <div className="mk-list">
+                          <ChangeHistory
+                            changes={decided}
+                            member={desk.member}
+                            canMerge={!!can("pr.merge")}
+                            command={runnerCommand}
+                            onOpen={(url) => void openUrl(url).catch(fail)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
                 {page === "Activity" && (
                   <div className="mk-list">{activity(60)}</div>
@@ -1545,6 +1575,20 @@ function TeamWorkspace({
                   <textarea
                     className="age-field"
                     name="reason"
+                    maxLength={2000}
+                    required
+                  />
+                </label>
+              </>
+            )}
+            {modal === "Reject change" && rejected && (
+              <>
+                <strong>{rejected.title}</strong>
+                <label className="mk-field">
+                  What should change? The agent reads this in its next run.
+                  <textarea
+                    className="age-field"
+                    name="note"
                     maxLength={2000}
                     required
                   />
@@ -2001,6 +2045,7 @@ function TeamWorkspace({
                                 Discussion: "Send",
                                 "Accept request": "Accept",
                                 "Decline request": "Decline",
+                                "Reject change": "Reject",
                               }[modal] ?? "Save")}
                   </button>
                 )}
