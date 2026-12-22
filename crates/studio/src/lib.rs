@@ -1,7 +1,11 @@
+mod agents;
 mod auth;
+mod changes;
+mod coordination;
 mod desk;
 mod events;
 mod gateway;
+mod integrations;
 mod knowledge;
 mod tasks;
 mod team;
@@ -112,6 +116,8 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
     sqlx::migrate!().run(&db).await?;
     let key = Key::from(&Sha512::digest(config.session_secret.as_bytes()));
     let wake = events::listen(db.clone());
+    gateway::watch(db.clone());
+    coordination::watch(db.clone(), wake.subscribe());
     let app = App {
         db,
         key,
@@ -128,9 +134,15 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
                 .merge(tasks::routes())
                 .merge(knowledge::routes())
                 .merge(events::routes())
-                .merge(gateway::human_routes()),
+                .merge(gateway::human_routes())
+                .merge(changes::routes())
+                .merge(agents::routes())
+                .merge(coordination::routes()),
         )
-        .nest("/api/agent/v1", gateway::routes())
+        .nest(
+            "/api/agent/v1",
+            gateway::routes().merge(integrations::routes()),
+        )
         .layer(axum::middleware::from_fn(headers))
         .with_state(app))
 }
@@ -218,7 +230,8 @@ impl From<sqlx::Error> for Error {
 }
 
 fn nonempty(s: &str) -> ResultApi<()> {
-    if s.trim().is_empty() {
+    // PostgreSQL text cannot hold NUL.
+    if s.trim().is_empty() || s.contains('\0') {
         Err(INVALID)
     } else {
         Ok(())

@@ -6,6 +6,25 @@ import {
 } from "../../shared/ui/SearchableSelect";
 import { useGameRepository } from "../../age/useGameRepository";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
+import {
+  AgentFields,
+  agentSettings,
+  RunContextView,
+  type AgentConfig,
+  type RunContext,
+} from "../../age/PersonalAgent";
+import {
+  Discussion,
+  Inbox,
+  type DependencyRequest,
+  type Notice,
+  type Remark,
+} from "../../age/Coordination";
+import {
+  ChangeHistory,
+  RunChanges,
+  type RunChange,
+} from "../../age/RunChanges";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
 import {
@@ -18,6 +37,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   Bot,
   Clock,
@@ -42,7 +62,7 @@ type Person = {
   roles: string[];
   role_ids: string[];
 };
-type Agent = { id: string; handle: string; owner: string };
+type Agent = { id: string; handle: string; owner: string; status: string };
 type Task = {
   id: string;
   key: string;
@@ -52,6 +72,10 @@ type Task = {
   assignee_agent_id: string | null;
   assignee_member_id: string | null;
   dependencies: string[];
+  documents: string[];
+  blocked?: boolean;
+  needs_person?: boolean;
+  discussion_closed?: boolean;
 };
 type Doc = {
   id: string;
@@ -73,10 +97,13 @@ type Run = {
   question: string;
   summary: string;
   task: string;
+  attempt: number;
+  retried: boolean;
 };
 type Desk = {
   game_repo?: string | null;
   member: string;
+  studio_url: string;
   permissions: string[];
   members: Person[];
   roles: { id: string; name: string }[];
@@ -84,6 +111,9 @@ type Desk = {
   tasks: Task[];
   docs: Doc[];
   runs: Run[];
+  changes?: RunChange[];
+  requests?: DependencyRequest[];
+  notices?: Notice[];
   activity: {
     id: number;
     kind: string;
@@ -263,7 +293,12 @@ function TeamWorkspace({
     [token, setToken] = useState("");
   const [person, setPerson] = useState<Person>();
   const [run, setRun] = useState<Run>(),
-    [events, setEvents] = useState<RecordItem[]>([]);
+    [events, setEvents] = useState<RecordItem[]>([]),
+    [context, setContext] = useState<RunContext>();
+  const [agent, setAgent] = useState<AgentConfig>();
+  const [rejected, setRejected] = useState<RunChange>();
+  const [request, setRequest] = useState<DependencyRequest>(),
+    [remarks, setRemarks] = useState<Remark[]>([]);
   const [lastSync, setLastSync] = useState<Date>();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -277,8 +312,22 @@ function TeamWorkspace({
   const generation = useRef(0);
   const prefix = "projects/" + project?.id + "/";
   const pending = desk?.docs.filter((d) => d.status === "proposed") ?? [];
+  const changes = desk?.changes?.filter((c) => c.status === "pending") ?? [];
+  const decided = desk?.changes?.filter((c) => c.status !== "pending") ?? [];
+  const reviews = pending.length + changes.length;
   const open =
     desk?.tasks.filter((t) => !["done", "cancelled"].includes(t.status)) ?? [];
+  const runnerCommand = `target/debug/makria-runner --studio-url ${desk?.studio_url}`;
+  const canRetry = (run: Run) => {
+    const agent = desk?.agents.find((a) => a.handle === run.agent);
+    const task = desk?.tasks.find((t) => t.id === run.task);
+    return (
+      agent?.status === "active" &&
+      task?.assignee_agent_id === agent.id &&
+      !task.blocked &&
+      !["done", "cancelled"].includes(task.status)
+    );
+  };
   const can = (right: string) =>
     desk?.permissions.some(
       (p) =>
@@ -320,6 +369,11 @@ function TeamWorkspace({
     setModal("");
     setToken("");
     setEvents([]);
+    setContext(undefined);
+    setAgent(undefined);
+    setRequest(undefined);
+    setRejected(undefined);
+    setRemarks([]);
     setQuery("");
     setLastSync(undefined);
   }
@@ -478,9 +532,26 @@ function TeamWorkspace({
       });
     if (modal === "Personal agent")
       return void mutate(prefix + "agents", {
-        ...values,
-        harness_preference: ["codex"],
+        handle: values.handle,
+        ...agentSettings(new FormData(e.currentTarget)),
       });
+    if (modal === "Agent settings" && agent)
+      return void mutate(
+        "agents/" + agent.id,
+        {
+          expected_version: agent.version,
+          status: values.agent_status,
+          ...agentSettings(new FormData(e.currentTarget)),
+        },
+        "PATCH",
+      );
+    if (modal === "Connect runner")
+      return void perform(async () => {
+        const { key } = await api<{ key: string }>(prefix + "runner-key", {});
+        setToken(key);
+      });
+    if (modal === "Add document" && task)
+      return void mutate("tasks/" + task.id + "/documents", values);
     if (modal === "New document")
       return void mutate(prefix + "artifacts", values);
     if (modal === "Revise document" && doc)
@@ -489,9 +560,35 @@ function TeamWorkspace({
         base_version: doc.version,
       });
     if (modal === "Run history" && run)
-      return void mutate("runs/" + run.id + "/answer", values);
+      return void mutate("runs/" + run.id + "/answer", {
+        ...values,
+        question: run.question,
+      });
     if (modal === "Add dependency" && task)
       return void mutate("tasks/" + task.id + "/dependencies", values);
+    if (modal === "Accept request" && request)
+      return void mutate("dependency-requests/" + request.id + "/accept", {
+        ...(values.task_id && { task_id: values.task_id }),
+      });
+    if (modal === "Reject change" && rejected)
+      return void mutate("runs/" + rejected.run_id + "/change/reject", {
+        head_commit: rejected.head_commit,
+        note: values.note,
+      });
+    if (modal === "Decline request" && request)
+      return void mutate(
+        "dependency-requests/" + request.id + "/decline",
+        values,
+      );
+    if (modal === "Discussion" && task) {
+      const written = e.currentTarget;
+      return void perform(async () => {
+        await api("tasks/" + task.id + "/comments", values);
+        written.reset();
+        setRemarks(await api<Remark[]>("tasks/" + task.id + "/comments"));
+        if (project) await load(project);
+      });
+    }
     const { assignee, ...data } = values;
     const [kind, id] = (assignee || "").split(":");
     const assignment = id
@@ -514,10 +611,26 @@ function TeamWorkspace({
   }
   function history(r: Run) {
     void perform(async () => {
-      const rows = await api<RecordItem[]>("runs/" + r.id + "/events");
+      const [rows, source] = await Promise.all([
+        api<RecordItem[]>("runs/" + r.id + "/events"),
+        api<RunContext>("runs/" + r.id + "/context"),
+      ]);
       setEvents(rows);
+      setContext(source);
       setRun(r);
       show("Run history");
+    });
+  }
+  function configure(id: string) {
+    void perform(async () => {
+      setAgent(await api<AgentConfig>("agents/" + id));
+      show("Agent settings");
+    });
+  }
+  function discuss(t: Task) {
+    void perform(async () => {
+      setRemarks(await api<Remark[]>("tasks/" + t.id + "/comments"));
+      show("Discussion", t);
     });
   }
   const tasks = (rows: Task[]) =>
@@ -537,18 +650,26 @@ function TeamWorkspace({
                     .join(", ")}
                 </>
               )}
+              {t.blocked && " · Blocked"}
+              {desk?.requests
+                ?.filter((r) => r.task === t.id)
+                .map((r) => ` · Waiting for @${r.to} to accept “${r.title}”`)}
             </span>
           </div>
           <Status value={t.status} />
           {can("agent.run.own") &&
             desk?.agents.some(
-              (a) => a.id === t.assignee_agent_id && a.owner === desk.member,
+              (a) =>
+                a.id === t.assignee_agent_id &&
+                a.owner === desk.member &&
+                a.status === "active",
             ) &&
             !["done", "cancelled"].includes(t.status) && (
               <button
                 className="age-button mk-queue"
                 disabled={
                   busy ||
+                  t.blocked ||
                   desk.runs.some(
                     (r) =>
                       r.task === t.id &&
@@ -579,7 +700,10 @@ function TeamWorkspace({
       <Bot />
       <div className="mk-item">
         <strong>{r.title}</strong>
-        <span>@{r.agent}</span>
+        <span>
+          @{r.agent}
+          {r.attempt > 1 && ` · Attempt ${r.attempt}`}
+        </span>
       </div>
       <Status value={r.status} />
       <button
@@ -728,9 +852,7 @@ function TeamWorkspace({
           <Icon />
           <b>{name}</b>
           {name === "Tasks" && !!open.length && <span>{open.length}</span>}
-          {name === "Reviews" && !!pending.length && (
-            <span>{pending.length}</span>
-          )}
+          {name === "Reviews" && !!reviews && <span>{reviews}</span>}
         </button>
       ))}
     </nav>
@@ -922,7 +1044,7 @@ function TeamWorkspace({
                       {(
                         [
                           ["Tasks", open.length, "Open tasks"],
-                          ["Reviews", pending.length, "For review"],
+                          ["Reviews", reviews, "For review"],
                           ["Team & agents", desk.agents.length, "Agents"],
                         ] as const
                       ).map(([tab, count, text]) => (
@@ -937,6 +1059,30 @@ function TeamWorkspace({
                         </button>
                       ))}
                     </div>
+                    <Inbox
+                      requests={
+                        desk.requests?.filter((r) => r.owner === desk.member) ??
+                        []
+                      }
+                      questions={desk.runs.filter(
+                        (r) =>
+                          r.owner === desk.member &&
+                          r.status === "awaiting_input",
+                      )}
+                      notices={desk.notices ?? []}
+                      tasks={desk.tasks}
+                      busy={busy}
+                      canAccept={!!can("task.create")}
+                      onAnswer={history}
+                      onDiscuss={discuss}
+                      onDecide={(r, accept) => {
+                        show(accept ? "Accept request" : "Decline request");
+                        setRequest(r);
+                      }}
+                      onDismiss={(n) =>
+                        void mutate("notices/" + n.id + "/dismiss", {})
+                      }
+                    />
                     <div className="mk-grid">
                       <div className="mk-stack">
                         <h2 className="age-section-label">Active tasks</h2>
@@ -1007,6 +1153,14 @@ function TeamWorkspace({
                           Personal agent
                         </button>
                       )}
+                      {(can("agent.run.own") || can("pr.merge")) && (
+                        <button
+                          className="age-button"
+                          onClick={() => show("Connect runner")}
+                        >
+                          Connect runner
+                        </button>
+                      )}
                       {can("member.invite") && (
                         <button
                           className="age-button"
@@ -1053,8 +1207,24 @@ function TeamWorkspace({
                                 <Bot />
                                 <div className="mk-item">
                                   <strong>@{a.handle}</strong>
-                                  <span>{who(a.owner)}</span>
+                                  <span>
+                                    {who(a.owner)}
+                                    {a.status !== "active" &&
+                                      " · " + label(a.status)}
+                                  </span>
                                 </div>
+                                {a.owner === desk.member &&
+                                  can("agent.configure.own") && (
+                                    <button
+                                      className="age-button"
+                                      data-variant="ghost"
+                                      aria-label={"Settings for @" + a.handle}
+                                      disabled={busy}
+                                      onClick={() => configure(a.id)}
+                                    >
+                                      Settings
+                                    </button>
+                                  )}
                               </div>
                             ))
                           ) : (
@@ -1108,7 +1278,41 @@ function TeamWorkspace({
                   </>
                 )}
                 {page === "Reviews" && (
-                  <div className="mk-list">{docs(pending)}</div>
+                  <>
+                    <div className="mk-list">
+                      <RunChanges
+                        changes={changes}
+                        member={desk.member}
+                        canReview={!!can("pr.merge")}
+                        busy={busy}
+                        loadChange={(run) => api(`runs/${run}/change`)}
+                        onDecide={(change, decision) => {
+                          if (decision === "approve")
+                            return void mutate(
+                              `runs/${change.run_id}/change/approve`,
+                              { head_commit: change.head_commit },
+                            );
+                          show("Reject change");
+                          setRejected(change);
+                        }}
+                      />
+                      {(pending.length > 0 || !changes.length) && docs(pending)}
+                    </div>
+                    {decided.length > 0 && (
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Decided changes</h2>
+                        <div className="mk-list">
+                          <ChangeHistory
+                            changes={decided}
+                            member={desk.member}
+                            canMerge={!!can("pr.merge")}
+                            command={runnerCommand}
+                            onOpen={(url) => void openUrl(url).catch(fail)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
                 {page === "Activity" && (
                   <div className="mk-list">{activity(60)}</div>
@@ -1249,7 +1453,9 @@ function TeamWorkspace({
           key={modal}
           title={modal}
           size={
-            modal === "New document" || modal === "Run history" ? "md" : "sm"
+            ["New document", "Run history", "Discussion"].includes(modal)
+              ? "md"
+              : "sm"
           }
           fitViewport
           onClose={closeDialog}
@@ -1303,17 +1509,131 @@ function TeamWorkspace({
                     maxLength={64}
                   />
                 </label>
+                <AgentFields />
+              </>
+            )}
+            {modal === "Agent settings" && agent && (
+              <>
+                <strong>@{agent.handle}</strong>
+                <AgentFields agent={agent} />
+              </>
+            )}
+            {modal === "Connect runner" &&
+              (token ? (
+                <>
+                  <label className="mk-field">
+                    Runner key, shown once
+                    <input
+                      className="age-field"
+                      readOnly
+                      value={token}
+                      onFocus={(e) => e.target.select()}
+                    />
+                  </label>
+                  <p>
+                    On the computer where your coding agent is signed in, run
+                    this and paste the key when it waits for input.
+                  </p>
+                  <pre>
+                    {"read -rs AGE_RUNNER_KEY && export AGE_RUNNER_KEY\n" +
+                      runnerCommand}
+                  </pre>
+                </>
+              ) : (
+                <p>
+                  Create a key that lets one computer run your queued tasks. A
+                  new key replaces your previous one.
+                </p>
+              ))}
+            {modal === "Accept request" && request && (
+              <>
+                <strong>{request.title}</strong>
+                <p>{request.needs}</p>
+                <FormSelect
+                  name="task_id"
+                  label="Provided by"
+                  options={[
+                    { value: "", label: `A new task for @${request.to}` },
+                    ...(desk?.tasks
+                      .filter(
+                        (t) =>
+                          t.id !== request.task && t.status !== "cancelled",
+                      )
+                      .map((t) => ({
+                        value: t.id,
+                        label: t.key + " " + t.title,
+                      })) ?? []),
+                  ]}
+                />
+              </>
+            )}
+            {modal === "Decline request" && request && (
+              <>
+                <strong>{request.title}</strong>
                 <label className="mk-field">
-                  Instructions
-                  <textarea className="age-field" name="instructions" />
+                  Reason, shown in the task’s discussion
+                  <textarea
+                    className="age-field"
+                    name="reason"
+                    maxLength={2000}
+                    required
+                  />
                 </label>
               </>
+            )}
+            {modal === "Reject change" && rejected && (
+              <>
+                <strong>{rejected.title}</strong>
+                <label className="mk-field">
+                  What should change? The agent reads this in its next run.
+                  <textarea
+                    className="age-field"
+                    name="note"
+                    maxLength={2000}
+                    required
+                  />
+                </label>
+              </>
+            )}
+            {modal === "Discussion" && task && (
+              <>
+                <strong>{task.key + " " + task.title}</strong>
+                <Discussion remarks={remarks} />
+                {task.discussion_closed && (
+                  <p>Agents cannot write here until you reopen this.</p>
+                )}
+                {can("task.create") && (
+                  <label className="mk-field">
+                    Comment
+                    <textarea
+                      className="age-field"
+                      name="body"
+                      maxLength={2000}
+                      required
+                    />
+                  </label>
+                )}
+              </>
+            )}
+            {modal === "Add document" && (
+              <FormSelect
+                name="artifact_id"
+                label="Document"
+                requiredMessage="Choose a document."
+                options={Object.entries(
+                  Object.fromEntries(
+                    desk?.docs
+                      .filter((d) => !task?.documents.includes(d.id))
+                      .map((d) => [d.id, d.key + " " + d.title]) ?? [],
+                  ),
+                ).map(([value, label]) => ({ value, label }))}
+              />
             )}
             {modal === "Member roles" && (
               <>
                 <p>{person?.name}</p>
                 {desk?.roles.map((r) => (
-                  <label key={r.id}>
+                  <label key={r.id} className="mk-actions">
                     <input
                       className="age-field mk-check"
                       type="checkbox"
@@ -1401,13 +1721,119 @@ function TeamWorkspace({
                         value: "member:" + m.id,
                         label: m.name,
                       })) ?? []),
-                      ...(desk?.agents.map((a) => ({
-                        value: "agent:" + a.id,
-                        label: "@" + a.handle,
-                      })) ?? []),
+                      ...(desk?.agents
+                        .filter(
+                          (a) =>
+                            a.status === "active" ||
+                            a.id === task?.assignee_agent_id,
+                        )
+                        .map((a) => ({
+                          value: "agent:" + a.id,
+                          label: "@" + a.handle,
+                        })) ?? []),
                     ]}
                   />
                 </div>
+                {task && !!task.documents.length && (
+                  <div className="mk-field">
+                    <span>Documents for the agent</span>
+                    <div className="mk-list">
+                      {task.documents.map((d) => {
+                        const title =
+                          desk?.docs.find((x) => x.id === d)?.title ?? d;
+                        return (
+                          <div className="mk-row" key={d}>
+                            <span className="mk-item">{title}</span>
+                            {can("task.create") && (
+                              <button
+                                className="age-button"
+                                data-variant="ghost"
+                                type="button"
+                                aria-label={"Remove " + title}
+                                disabled={busy}
+                                onClick={() =>
+                                  void mutate(
+                                    "tasks/" + task.id + "/documents/" + d,
+                                    {},
+                                    "DELETE",
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {task && !!task.dependencies.length && (
+                  <div className="mk-field">
+                    <span>Waits for</span>
+                    <div className="mk-list">
+                      {task.dependencies.map((d) => {
+                        const other = desk?.tasks.find((x) => x.id === d);
+                        const title = other ? other.key + " " + other.title : d;
+                        return (
+                          <div className="mk-row" key={d}>
+                            <span className="mk-item">{title}</span>
+                            {other && <Status value={other.status} />}
+                            {can("task.create") && (
+                              <button
+                                className="age-button"
+                                data-variant="ghost"
+                                type="button"
+                                aria-label={"Remove " + title}
+                                disabled={busy}
+                                onClick={() =>
+                                  void mutate(
+                                    "tasks/" + task.id + "/dependencies/" + d,
+                                    {},
+                                    "DELETE",
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {desk?.requests
+                  ?.filter(
+                    (r) =>
+                      r.task === task?.id &&
+                      r.owner !== desk.member &&
+                      (r.asker === desk.member || can("project.admin")),
+                  )
+                  .map((r) => (
+                    <div className="mk-row" key={r.id}>
+                      <span className="mk-item">
+                        {`Asked @${r.to} for “${r.title}”`}
+                      </span>
+                      <button
+                        className="age-button"
+                        data-variant="ghost"
+                        type="button"
+                        aria-label={"Withdraw " + r.title}
+                        disabled={busy}
+                        onClick={() =>
+                          void mutate(
+                            "dependency-requests/" + r.id + "/decline",
+                            {
+                              reason: "Withdrawn",
+                            },
+                          )
+                        }
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+                  ))}
               </>
             )}
             {modal === "Add dependency" && (
@@ -1483,7 +1909,7 @@ function TeamWorkspace({
                 {run.owner === desk?.member && run.status === "queued" && (
                   <>
                     <p>Run your oldest queued task in a configured terminal.</p>
-                    <pre>target/debug/makria-runner --owner {run.owner}</pre>
+                    <pre>{runnerCommand}</pre>
                   </>
                 )}
                 {run.status === "awaiting_input" &&
@@ -1493,6 +1919,7 @@ function TeamWorkspace({
                       <input className="age-field" name="answer" required />
                     </label>
                   )}
+                {context && <RunContextView context={context} />}
                 {events.map((e) => (
                   <div key={e.seq}>
                     <small className="age-section-label">
@@ -1505,6 +1932,84 @@ function TeamWorkspace({
             )}
             {errorBox}
             <footer className="mk-actions mk-end">
+              {modal === "Task details" && task && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => discuss(task)}
+                >
+                  Discussion
+                </button>
+              )}
+              {modal === "Discussion" && task && can("task.create") && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    // Stays open, so a comment that is being written is not lost.
+                    void perform(async () => {
+                      const closed = !task.discussion_closed;
+                      const path = "tasks/" + task.id + "/discussion";
+                      await api(path, { closed }, "PATCH");
+                      setTask({ ...task, discussion_closed: closed });
+                      if (project) await load(project);
+                    })
+                  }
+                >
+                  {task.discussion_closed
+                    ? "Reopen for agents"
+                    : "Close for agents"}
+                </button>
+              )}
+              {modal === "Run history" &&
+                run &&
+                ["failed", "cancelled"].includes(run.status) &&
+                !run.retried &&
+                run.owner === desk?.member &&
+                canRetry(run) &&
+                can("agent.run.own") && (
+                  <button
+                    className="age-button"
+                    data-size="form"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void mutate("runs/" + run.id + "/retry", {})}
+                  >
+                    Retry
+                  </button>
+                )}
+              {modal === "Task details" && task && can("task.create") && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => show("Add document", task)}
+                >
+                  Add document
+                </button>
+              )}
+              {modal === "Run history" &&
+                run &&
+                ["queued", "running", "awaiting_input"].includes(run.status) &&
+                (run.owner === desk?.member || can("project.admin")) && (
+                  <button
+                    className="age-button"
+                    data-size="form"
+                    data-variant="danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void mutate("runs/" + run.id + "/cancel", {})
+                    }
+                  >
+                    Cancel run
+                  </button>
+                )}
               {modal === "Task details" && task && can("task.create") && (
                 <button
                   className="age-button"
@@ -1520,7 +2025,8 @@ function TeamWorkspace({
                 (modal !== "Run history" ||
                   (run?.status === "awaiting_input" &&
                     run.owner === desk?.member)) &&
-                (modal !== "Task details" || can("task.create")) && (
+                (!["Task details", "Discussion"].includes(modal) ||
+                  can("task.create")) && (
                   <button
                     className="age-button"
                     data-variant="primary"
@@ -1529,11 +2035,18 @@ function TeamWorkspace({
                   >
                     {busy
                       ? "Saving…"
-                      : modal === "Invite teammate"
-                        ? "Create invitation"
-                        : modal === "Join project"
-                          ? "Join"
-                          : "Save"}
+                      : modal === "Connect runner"
+                        ? "Create key"
+                        : modal === "Invite teammate"
+                          ? "Create invitation"
+                          : modal === "Join project"
+                            ? "Join"
+                            : ({
+                                Discussion: "Send",
+                                "Accept request": "Accept",
+                                "Decline request": "Decline",
+                                "Reject change": "Reject",
+                              }[modal] ?? "Save")}
                   </button>
                 )}
             </footer>

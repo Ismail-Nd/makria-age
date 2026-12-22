@@ -8,6 +8,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod change;
+
 pub type ProjectId = Uuid;
 pub type MemberId = Uuid;
 pub type AgentId = Uuid;
@@ -143,6 +145,8 @@ impl RunStatus {
                 | (Running, Failed)
                 | (Running, Cancelled)
                 | (AwaitingInput, Cancelled)
+                | (AwaitingInput, Failed)
+                | (AwaitingInput, Submitted)
                 | (Submitted, Completed)
                 | (Submitted, Failed)
         )
@@ -255,10 +259,13 @@ impl AgentMessage {
         if self.body.trim().is_empty() {
             return Err("body must not be empty".into());
         }
+        if self.body.contains('\0') {
+            return Err("body must be text".into());
+        }
         if self.body.chars().count() > MESSAGE_BODY_MAX_CHARS {
             return Err(format!("body exceeds {MESSAGE_BODY_MAX_CHARS} characters"));
         }
-        if self.to_agent.trim().is_empty() {
+        if self.to_agent.trim().is_empty() || self.to_agent.contains('\0') {
             return Err("to_agent must not be empty".into());
         }
         Ok(())
@@ -293,11 +300,15 @@ pub struct RunAssignment {
     pub system_prompt: String,
     /// The task statement plus assembled context summary.
     pub prompt: String,
-    /// Game repository to work on (clone URL or local path), if the run touches code.
+    /// Shared `owner/name` of the game repository, if the run touches code. The runner
+    /// maps it to a checkout with its own local configuration.
     pub repo: Option<String>,
     /// Glob patterns the agent may modify inside the repo.
     #[serde(default)]
     pub writable_paths: Vec<String>,
+    /// Makria tools the owner allows. The Studio enforces the same list.
+    #[serde(default)]
+    pub tools: Vec<String>,
     pub limits: RunLimits,
     /// Short-lived token for the Makria MCP server / Studio agent API (never logged).
     pub run_token: String,
@@ -426,6 +437,42 @@ pub struct NewArtifact {
     pub title: String,
 }
 
+/// Ask another agent's owner for work the current task needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDependency {
+    /// Handle of the agent that should provide it.
+    pub to_agent: String,
+    pub title: String,
+    pub needs: String,
+}
+
+impl RequestDependency {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.title.contains('\0') || self.needs.contains('\0') {
+            return Err("title and needs must be text".into());
+        }
+        if self.title.trim().is_empty() || self.title.chars().count() > 200 {
+            return Err("title must have 1 to 200 characters".into());
+        }
+        if self
+            .title
+            .contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err("title must be one line".into());
+        }
+        if self.to_agent.contains('\0') {
+            return Err("to_agent must be text".into());
+        }
+        if self.needs.trim().is_empty() || self.needs.chars().count() > MESSAGE_BODY_MAX_CHARS {
+            return Err(format!(
+                "needs must have 1 to {MESSAGE_BODY_MAX_CHARS} characters"
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskOwner {
     pub question: String,
@@ -506,6 +553,7 @@ mod tests {
             prompt: "task".into(),
             repo: Some("https://github.com/example/game".into()),
             writable_paths: vec!["scenes/world/**".into()],
+            tools: vec!["read_artifact".into()],
             limits: RunLimits::default(),
             run_token: "secret".into(),
             studio_url: "http://localhost:8080".into(),

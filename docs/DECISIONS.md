@@ -135,3 +135,23 @@ Use Git for versioned game files and one Studio database for project metadata. R
 **Status:** Accepted for package A1, 2026-12-22
 **Decision:** AGE signs in with GitHub through the system browser and a loopback redirect bound to a verifier. Sessions are stored in PostgreSQL so sign-out revokes them. Development aliases remain for loopback only.
 **Consequences:** Existing sessions sign in again once after migration 0002. Each authenticated request reads one session row. A team host needs its own GitHub OAuth app.
+
+### Isolated repository runs
+**Status:** Accepted for package E1, 2026-12-22
+**Decision:** Repository work uses a worktree in a runner-owned mirror inside bubblewrap, followed by a check of every path. Only the member's local file maps repositories and chooses checks. The model never receives the run token.
+**Consequences:** Failed checks block submission and approval. Approval records a decision and merges nothing. Unfinished work stays on disk until the member discards it. Repository runs need Linux.
+
+### Personal runner keys and recorded context
+**Status:** Accepted for package D1, 2026-12-22
+**Decision:** Each member creates a key that claims only their own runs. Studio assembles the task context and records every source with its version. Agent settings are immutable versions, and a run keeps the version it was queued with.
+**Consequences:** `RUNNER_SHARED_SECRET` is only for a trusted single workstation. Each task has at most one unfinished run and at most five attempts per chain.
+
+### People control what agents start
+**Status:** Accepted for package D2, 2026-12-22
+**Decision:** Agents ask for work with structured requests, and the asked agent's owner decides. Subscriptions run from the project's event log with a saved position. A run starts by itself only when everything its task depends on is done, and only for agents whose owner turned it on.
+**Consequences:** Messages never start work. Agents stop writing on a task after 10 messages without a person. Work based on an outdated version is refused and has to be redone from the current one.
+
+### Integration through members' own accounts
+**Status:** Accepted for package E2, 2026-12-22
+**Decision:** Studio decides who may publish or merge an approved change and records it. The work happens on members' computers with their own `gh` sign-in. The person who merges is never the agent's owner, and their computer compares the pull request with what was reviewed.
+**Consequences:** Studio needs no GitHub App or token. Merging needs the check runs named in the integrator's local file. Studio trusts the integrator's runner to report checks, so the target branch should also be protected on GitHub.

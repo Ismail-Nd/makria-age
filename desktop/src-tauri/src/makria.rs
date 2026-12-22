@@ -33,22 +33,39 @@ fn allowed(method: &str, path: &str) -> bool {
     matches!(
         (method, path.split('/').collect::<Vec<_>>().as_slice()),
         ("GET" | "POST", ["projects"])
-            | ("GET", ["projects", _, "desk"] | ["runs", _, "events"])
+            | (
+                "GET",
+                ["projects", _, "desk"]
+                    | ["runs", _, "events" | "context" | "change"]
+                    | ["agents", _]
+                    | ["tasks", _, "comments"]
+            )
+            | ("DELETE", ["tasks", _, "documents" | "dependencies", _])
             | (
                 "POST",
                 [
                     "projects",
                     _,
-                    "tasks" | "agents" | "invitations" | "artifacts"
+                    "tasks" | "agents" | "invitations" | "artifacts" | "runner-key"
                 ] | ["invitations", _, "accept"]
-                    | ["tasks", _, "runs" | "dependencies"]
-                    | ["runs", _, "answer"]
+                    | [
+                        "tasks",
+                        _,
+                        "runs" | "dependencies" | "documents" | "comments"
+                    ]
+                    | ["dependency-requests", _, "accept" | "decline"]
+                    | ["notices", _, "dismiss"]
+                    | ["runs", _, "answer" | "retry" | "cancel"]
+                    | ["runs", _, "change", "approve" | "reject"]
                     | ["artifacts", _, "versions"]
                     | ["artifacts", _, "versions", _, "approve" | "reject"]
             )
             | (
                 "PATCH",
-                ["tasks", _] | ["projects", _, "repository"] | ["projects", _, "members", _]
+                ["tasks" | "agents", _]
+                    | ["tasks", _, "discussion"]
+                    | ["projects", _, "repository"]
+                    | ["projects", _, "members", _]
             )
     )
 }
@@ -270,7 +287,7 @@ fn sign_in_methods() -> Result<Value, String> {
     Ok(json!({"github":ready["sign_in"]["github"] == true,"dev":ready["sign_in"]["dev"] == true}))
 }
 
-fn request(method: String, path: String, body: Value) -> Result<Value, String> {
+pub(crate) fn request(method: String, path: String, body: Value) -> Result<Value, String> {
     match (method.as_str(), path.as_str()) {
         ("GET", "sign-in") => return sign_in_methods(),
         ("POST", "login") => return dev_sign_in(&body),
@@ -312,8 +329,23 @@ fn request(method: String, path: String, body: Value) -> Result<Value, String> {
         Err(ureq::Error::Status(409, _)) if path.starts_with("invitations/") => {
             return Err("You already belong to this project.".into())
         }
-        Err(ureq::Error::Status(409, _)) => {
-            return Err("This change conflicts with project data. Refresh and try again.".into())
+        Err(ureq::Error::Status(409, r)) => {
+            let body: Value = serde_json::from_reader(r.into_reader()).unwrap_or_default();
+            return Err(match body["error"]["code"].as_str() {
+                Some("task_already_running") => "This task already has a run in progress.",
+                Some("task_closed") => "This task is closed. Reopen it to run it again.",
+                Some("task_blocked") => "This task waits for other tasks to be done.",
+                Some("stale_version") => {
+                    "A newer version was approved meanwhile. Revise the approved version."
+                }
+                Some("stale_document") => {
+                    "A document this change is based on has a newer approved version. Run the task again."
+                }
+                Some("dependency_cycle") => "These tasks would wait for each other.",
+                Some("attempt_limit") => "This run was retried the maximum number of times.",
+                _ => "This change conflicts with project data. Refresh and try again.",
+            }
+            .into());
         }
         Err(ureq::Error::Transport(_)) => return Err(OFFLINE.into()),
         _ => return Err("Studio rejected the request. Check your changes.".into()),
@@ -349,6 +381,13 @@ mod tests {
             assert!(!allowed("POST", path) && !allowed("GET", path));
         }
         assert!(allowed("POST", "artifacts/abc/versions/1/approve"));
+        assert!(allowed("GET", "runs/abc/change"));
+        assert!(allowed("POST", "runs/abc/change/approve"));
+        assert!(allowed("POST", "runs/abc/cancel"));
+        assert!(!allowed("POST", "runs/abc/change"));
+        assert!(allowed("POST", "dependency-requests/abc/accept"));
+        assert!(allowed("GET", "tasks/abc/comments"));
+        assert!(allowed("PATCH", "tasks/abc/discussion"));
         for path in [
             "../agent/v1/runs/claim",
             "projects/../desk",
@@ -360,6 +399,12 @@ mod tests {
             assert!(!allowed("GET", path));
         }
         assert!(!allowed("DELETE", "projects"));
+        assert!(allowed("GET", "agents/abc") && allowed("PATCH", "agents/abc"));
+        assert!(allowed("GET", "runs/abc/context") && allowed("POST", "runs/abc/retry"));
+        assert!(allowed("POST", "projects/abc/runner-key"));
+        assert!(allowed("DELETE", "tasks/abc/documents/def"));
+        assert!(allowed("DELETE", "tasks/abc/dependencies/def"));
+        assert!(!allowed("DELETE", "tasks/abc") && !allowed("DELETE", "agents/abc"));
     }
 }
 

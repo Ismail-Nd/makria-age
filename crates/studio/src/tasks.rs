@@ -118,6 +118,12 @@ async fn update(
     let mut p = access(&a, h, t, true).await?;
     b.validate(&p, false)?;
     let assigned = b.assigned();
+    let was_done: bool =
+        sqlx::query_scalar("SELECT status='done' FROM tasks WHERE project_id=$1 AND id=$2")
+            .bind(p.id)
+            .bind(t)
+            .fetch_one(&mut *p.tx)
+            .await?;
     let v:Value=sqlx::query_scalar(
             "UPDATE tasks SET title=coalesce($3,title),description=coalesce($4,description),
              acceptance_criteria=coalesce($5,acceptance_criteria),status=coalesce($6,status),priority=coalesce($7,priority),
@@ -127,7 +133,7 @@ async fn update(
         )
         .bind(p.id).bind(t).bind(b.title).bind(b.description).bind(b.acceptance_criteria).bind(b.status.map(wire)).bind(b.priority)
         .bind(assigned).bind(b.assignee_member_id).bind(b.assignee_agent_id).fetch_one(&mut *p.tx).await?;
-    let kind = if b.status == Some(TaskStatus::Done) {
+    let kind = if b.status == Some(TaskStatus::Done) && !was_done {
         ev::TASK_COMPLETED
     } else {
         ev::TASK_UPDATED
@@ -142,6 +148,7 @@ async fn update(
     if assigned {
         assignment_event(&mut p, t, &v).await?;
     }
+    agents::withdraw(&mut p, t).await?;
     p.finish(v).await
 }
 
@@ -203,6 +210,37 @@ async fn depend(
     let mut p = access(&a, h, t, true).await?;
     p.require(perm::TASK_CREATE)?;
     let d = edge.depends_on_task_id;
+    link(&mut p, t, d).await?;
+    p.finish(json!({"depends_on_task_id":d,"added":true})).await
+}
+
+/// The task an accepted request creates, assigned to the agent that was asked.
+pub async fn provide(p: &mut Project, title: &str, needs: &str, agent: Uuid) -> ResultApi<Uuid> {
+    let (t, v): (Uuid, Value) = sqlx::query_as(
+        "WITH n AS (UPDATE projects SET next_task=next_task+1 WHERE id=$1 RETURNING next_task-1 AS num)
+             INSERT INTO tasks(project_id,key,title,description,status,assignee_agent_id,created_by)
+             SELECT $1,'MKR-'||num,$2,$3,'ready',$4,$5 FROM n RETURNING id,to_jsonb(tasks)",
+    )
+    .bind(p.id)
+    .bind(title)
+    .bind(needs)
+    .bind(agent)
+    .bind(p.member)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    p.emit(
+        ev::TASK_CREATED,
+        "task",
+        t,
+        json!({"title":title,"key":v["key"]}),
+    )
+    .await?;
+    assignment_event(p, t, &v).await?;
+    Ok(t)
+}
+
+/// Make `t` wait for `d`, unless that would close a circle.
+pub async fn link(p: &mut Project, t: Uuid, d: Uuid) -> ResultApi<()> {
     let reachable = sqlx::query_scalar(
         "WITH RECURSIVE upstream(id) AS (
              SELECT depends_on_task_id FROM task_dependencies WHERE project_id=$1 AND task_id=$2
@@ -221,7 +259,13 @@ async fn depend(
         .bind(d)
         .execute(&mut *p.tx)
         .await?;
-    changed(p, t, d, true).await
+    p.emit(
+        ev::DEPENDENCY_CHANGED,
+        "task",
+        t,
+        json!({"depends_on_task_id":d,"added":true}),
+    )
+    .await
 }
 
 async fn unlink(State(a): State<App>, h: Human, Path((t, d)): Path<(Uuid, Uuid)>) -> ResultApi {
@@ -236,11 +280,7 @@ async fn unlink(State(a): State<App>, h: Human, Path((t, d)): Path<(Uuid, Uuid)>
     .bind(d)
     .fetch_one(&mut *p.tx)
     .await?;
-    changed(p, t, d, false).await
-}
-
-async fn changed(mut p: Project, t: Uuid, d: Uuid, added: bool) -> ResultApi {
-    let v = json!({"depends_on_task_id":d,"added":added});
+    let v = json!({"depends_on_task_id":d,"added":false});
     p.emit(ev::DEPENDENCY_CHANGED, "task", t, v.clone()).await?;
     p.finish(v).await
 }

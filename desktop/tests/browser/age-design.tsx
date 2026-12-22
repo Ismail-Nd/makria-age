@@ -33,6 +33,7 @@ const task = (key: string, title: string, status: string, extra = {}) => ({
   assignee_agent_id: null,
   assignee_member_id: null,
   dependencies: [] as string[],
+  documents: [] as string[],
   ...extra,
 });
 const doc = (key: string, title: string, kind: string, status: string) => ({
@@ -55,22 +56,35 @@ const run = (id: string, title: string, status: string) => ({
   task: "T-2",
   question: status === "awaiting_input" ? "Which input map should I use?" : "",
   summary: "Added the lantern scene and its input action.",
+  attempt: status === "failed" ? 2 : 1,
+  retried: false,
 });
 const desk = {
   game_repo: "example/ember-hollow",
   member: "m1",
+  studio_url: "http://127.0.0.1:8080",
   permissions: ["project.admin"],
   members: [
-    { id: "m1", name: "Sample owner", roles: ["Producer"] },
-    { id: "m2", name: "Sample artist", roles: ["Artist", "Reviewer"] },
+    {
+      id: "m1",
+      name: "Sample owner",
+      roles: ["Producer"],
+      role_ids: [] as string[],
+    },
+    {
+      id: "m2",
+      name: "Sample artist",
+      roles: ["Artist", "Reviewer"],
+      role_ids: ["r1"],
+    },
   ],
   roles: [
     { id: "r1", name: "Designer" },
     { id: "r2", name: "Engineer" },
   ],
   agents: [
-    { id: "a1", handle: "builder", owner: "m1" },
-    { id: "a2", handle: "painter", owner: "m2" },
+    { id: "a1", handle: "builder", owner: "m1", status: "active" },
+    { id: "a2", handle: "painter", owner: "m2", status: "paused" },
   ],
   tasks: [
     task("T-1", "Lantern light radius and falloff", "in_progress", {
@@ -79,8 +93,12 @@ const desk = {
     task("T-2", "Player interaction with doors and levers", "ready", {
       assignee_agent_id: "a1",
       dependencies: ["T-1"],
+      blocked: true,
+      documents: ["DES-02"],
     }),
-    task("T-3", "Hollow patrol behaviour", "in_review"),
+    task("T-3", "Hollow patrol behaviour", "in_review", {
+      needs_person: true,
+    }),
     task("T-4", "Main menu", "done"),
   ],
   docs: [
@@ -92,10 +110,118 @@ const desk = {
     run("r-2", "Hollow patrol", "running"),
     run("r-3", "Door audio", "failed"),
   ],
+  changes: [
+    {
+      run_id: "0c5c2f0e-6d0b-4e0e-9f56-2f0a4a6f7a11",
+      title: "Calm water in the harbour",
+      task_key: "T-5",
+      task_id: "T-5",
+      agent: "painter",
+      owner: "m2",
+      status: "approved",
+      run_status: "submitted",
+      branch: "age/run-0c5c2f0e",
+      repo: "example/ember-hollow",
+      head_commit: "b".repeat(40),
+      reviewer: "Sample owner",
+      note: null,
+      files: [],
+      checks: [],
+      integration: {
+        pull_request: 12,
+        passed: false,
+        checked_at: at,
+        merge_commit: null,
+        checks: [
+          { name: "build", result: "failed" },
+          { name: "test", result: "passed" },
+        ],
+      },
+    },
+    {
+      run_id: "7d1f4a52-0f43-4c55-8d5b-0d9a7f1b2c33",
+      title: "Lantern flicker",
+      task_key: "T-6",
+      task_id: "T-6",
+      agent: "builder",
+      owner: "m1",
+      status: "approved",
+      run_status: "submitted",
+      branch: "age/run-7d1f4a52",
+      repo: "example/ember-hollow",
+      head_commit: "c".repeat(40),
+      reviewer: "Sample artist",
+      note: null,
+      files: [],
+      checks: [],
+      integration: {
+        pull_request: 9,
+        passed: true,
+        checked_at: at,
+        merge_commit: "d".repeat(40),
+        checks: [{ name: "build", result: "passed" }],
+      },
+    },
+  ],
+  requests: [
+    {
+      id: "q1",
+      title: "Lever animation",
+      needs: "A pull and a release clip",
+      task: "T-3",
+      from: "painter",
+      to: "builder",
+      owner: "m1",
+    },
+  ],
+  notices: [
+    {
+      id: "n1",
+      task: "T-2",
+      agent: "builder",
+      text: "DES-02 Game vision is now at version 3. The last run used version 2.",
+    },
+  ],
   activity: [
     { id: 1, kind: "task.updated", detail: "T-3 in review", actor: "m2", at },
     { id: 2, kind: "artifact.proposed", detail: "", actor: "m1", at },
   ],
+};
+const agentSettings = {
+  ...desk.agents[0],
+  version: 3,
+  instructions: "Keep scenes small. Ask before you add an input action.",
+  tools: ["search_knowledge", "read_artifact", "propose_artifact_version"],
+  harness_preference: ["claude_code"],
+  writable_paths: ["scenes/world/**"],
+  subscriptions: ["document.changed"],
+  limits: { max_turns: 40, max_wall_minutes: 30 },
+};
+const source = (
+  how: string,
+  kind: string,
+  title: string,
+  version = 0,
+  note = "",
+) => ({ how, kind, ref_id: title, version, title, note, at });
+const runContext = {
+  attempt: 2,
+  retry_of: "r-0",
+  status: "failed",
+  failure_reason: "time limit reached",
+  config_version: 3,
+  limits: agentSettings.limits,
+  started_at: at,
+  ended_at: at,
+  deadline: at,
+  sources: [
+    source("given", "instructions", "builder", 3),
+    source("given", "task", "Door audio", 0, "T-5"),
+    source("given", "attempt", "Attempt 1", 0, "harness stopped"),
+    source("given", "document", "DES-02 Game vision", 2),
+    source("opened", "document", "DES-01 Lantern mechanic", 1),
+  ],
+  denials: [{ at, tool: "post_message" }],
 };
 async function invoke(command: string, args: Record<string, unknown> = {}) {
   switch (command) {
@@ -118,6 +244,27 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
               },
             ];
       if (path.endsWith("/desk")) return desk;
+      if (path.startsWith("agents/")) return agentSettings;
+      if (path.endsWith("/context")) return runContext;
+      if (path.endsWith("/runner-key")) return { key: "sample-runner-key" };
+      if (path.endsWith("/comments"))
+        return [
+          {
+            id: "c1",
+            at,
+            author: "@painter",
+            to: "@builder",
+            human: false,
+            body: "Which height should the patrol path use?",
+          },
+          {
+            id: "c2",
+            at,
+            author: "Sample owner",
+            human: true,
+            body: "Two meters.",
+          },
+        ];
       if (path.endsWith("/events"))
         return [
           { seq: 1, event: { kind: "message", text: "Read the task brief." } },

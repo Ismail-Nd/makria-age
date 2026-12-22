@@ -166,7 +166,21 @@ const task = {
   status: "in_progress",
   assignee_member_id: "me",
   dependencies: [],
+  documents: [],
 };
+const failedRun = {
+  id: "run-1",
+  title: "Lookout",
+  status: "failed",
+  owner: "me",
+  agent: "builder",
+  task: "first",
+  question: "",
+  summary: "time limit reached",
+  attempt: 1,
+  retried: false,
+};
+let inbox = {};
 async function openDesk(
   page: string,
   permissions = ["project.admin"],
@@ -181,6 +195,7 @@ async function openDesk(
     if (path === "login") return { id: "u1", name: "Sam" };
     if (path === "login/github") return github!();
     if (path === "projects") return [{ id: "game", name: "Ridge" }];
+    if (path === "runs/r9/change") return { diff: "+loud", checks: [] };
     if (path === "projects/game/desk")
       return {
         member: "me",
@@ -198,12 +213,51 @@ async function openDesk(
           { id: "role-1", name: "Designer" },
           { id: "role-2", name: "Reviewer" },
         ],
-        agents: [{ id: "bot", handle: "builder", owner: "me" }],
-        runs: [],
+        agents: [
+          { id: "bot", handle: "builder", owner: "me", status: "active" },
+          { id: "old", handle: "resting", owner: "you", status: "paused" },
+        ],
+        runs: [failedRun, { ...failedRun, id: "run-2", retried: true }],
         activity: [],
+        ...inbox,
         docs: [],
       };
     if (path === "projects/game/invitations") return { token: "sample" };
+    if (path === "projects/game/runner-key") return { key: "sample-key" };
+    if (path.endsWith("/comments"))
+      return [
+        {
+          id: "c1",
+          at: "2026-01-01T10:00:00Z",
+          author: "@builder",
+          to: "@resting",
+          human: false,
+          body: "Which height?",
+        },
+      ];
+    if (path.endsWith("/events")) return [];
+    if (path.endsWith("/context"))
+      return {
+        attempt: 1,
+        config_version: 2,
+        limits: { max_turns: 40, max_wall_minutes: 30 },
+        sources: [],
+        denials: [],
+      };
+    if (path === "agents/bot")
+      return {
+        id: "bot",
+        handle: "builder",
+        owner: "me",
+        status: "active",
+        version: 2,
+        instructions: "Keep it small",
+        tools: ["read_artifact"],
+        harness_preference: ["codex"],
+        writable_paths: [],
+        subscriptions: ["document.changed"],
+        limits: { max_turns: 40, max_wall_minutes: 30 },
+      };
     return {};
   });
   const host = document.createElement("div");
@@ -431,4 +485,222 @@ it("hides role changes from members who cannot make them", async () => {
   expect(
     document.querySelector('[aria-label="Change roles for Sam"]'),
   ).toBeNull();
+});
+
+it("saves agent settings against the version that was opened", async () => {
+  const requests = await openDesk("Team & agents");
+  expect(
+    document.querySelector('[aria-label="Settings for @resting"]'),
+  ).toBeNull();
+  await clickButton("Settings for @builder");
+  dialog()!.querySelector<HTMLTextAreaElement>("textarea")!.value = "Go big";
+  await clickButton("Save");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "agents/bot",
+    method: "PATCH",
+    body: {
+      expected_version: 2,
+      status: "active",
+      instructions: "Go big",
+      harness_preference: ["codex"],
+      tools: ["read_artifact"],
+      subscriptions: ["document.changed"],
+      limits: { max_turns: 40, max_wall_minutes: 30 },
+    },
+  });
+});
+
+it("retries a failed run once and never offers a paused agent", async () => {
+  const requests = await openDesk("Team & agents", undefined, [
+    { ...task, assignee_member_id: null, assignee_agent_id: "bot" } as never,
+  ]);
+  const history = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Run history: Lookout @builder"]',
+    ),
+  ];
+  await act(async () => history[1].click());
+  expect(dialog()!.textContent).not.toContain("Retry");
+  await escape();
+  await act(async () => history[0].click());
+  await clickButton("Retry");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "runs/run-1/retry",
+    method: "POST",
+    body: {},
+  });
+  await clickButton("Tasks");
+  await clickButton("New task");
+  await clickButton("Assign to: Unassigned");
+  expect(document.body.textContent).not.toContain("@resting");
+});
+
+it("puts agent requests, questions and stalled discussions in front of their owner", async () => {
+  const request = {
+    id: "ask",
+    title: "Sea height",
+    needs: "In meters",
+    task: "second",
+    from: "resting",
+    to: "builder",
+    owner: "me",
+  };
+  inbox = {
+    requests: [
+      request,
+      { ...request, id: "other", title: "Sky", owner: "you" },
+    ],
+    notices: [{ id: "n1", task: "first", agent: "builder", text: "D-1 moved" }],
+    runs: [{ ...failedRun, status: "awaiting_input", question: "How high?" }],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Overview", undefined, [
+    { ...task, needs_person: true } as never,
+    { ...task, id: "second", key: "T-2", title: "Bridge" },
+  ]);
+  const sent = (path: string, body: object, method = "POST") =>
+    expect(requests).toHaveBeenCalledWith("makria_request", {
+      path,
+      method,
+      body,
+    });
+  expect(document.querySelector('[aria-label="Accept: Sky"]')).toBeNull();
+
+  await clickButton("Accept: Sea height");
+  await clickButton("Accept");
+  sent("dependency-requests/ask/accept", {});
+  await clickButton("Accept: Sea height");
+  await clickButton("Provided by: A new task for @builder");
+  await clickButton("T-1 Lookout");
+  await clickButton("Accept");
+  sent("dependency-requests/ask/accept", { task_id: "first" });
+
+  await clickButton("Decline: Sea height");
+  dialog()!.querySelector("textarea")!.value = "Not now";
+  await clickButton("Decline");
+  sent("dependency-requests/ask/decline", { reason: "Not now" });
+
+  await clickButton("Dismiss: D-1 moved");
+  sent("notices/n1/dismiss", {});
+
+  await clickButton("Answer: Lookout");
+  dialog()!.querySelector<HTMLInputElement>('[name="answer"]')!.value = "Ten";
+  await clickButton("Save");
+  sent("runs/run-1/answer", {
+    answer: "Ten",
+    question: "How high?",
+  });
+
+  await clickButton("Discuss: Lookout");
+  expect(dialog()!.textContent).toContain("@builder to @resting · Agent");
+  dialog()!.querySelector("textarea")!.value = "Ten meters";
+  await clickButton("Send");
+  sent("tasks/first/comments", { body: "Ten meters" });
+  dialog()!.querySelector("textarea")!.value = "Half written";
+  await clickButton("Close for agents");
+  sent("tasks/first/discussion", { closed: true }, "PATCH");
+  expect(dialog()!.querySelector("textarea")!.value).toBe("Half written");
+  expect(dialog()!.textContent).toContain("Reopen for agents");
+});
+
+it("removes a dependency and withdraws a request", async () => {
+  inbox = {
+    requests: [
+      {
+        id: "ask",
+        title: "Sky",
+        needs: "Blue",
+        task: "first",
+        from: "builder",
+        to: "resting",
+        owner: "you",
+        asker: "me",
+      },
+    ],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Tasks", undefined, [
+    { ...task, dependencies: ["second"] },
+    { ...task, id: "second", key: "T-2", title: "Bridge", status: "cancelled" },
+  ]);
+  const open = () => clickButton("Task details: T-1 Lookout");
+  await open();
+  await clickButton("Remove T-2 Bridge");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "tasks/first/dependencies/second",
+    method: "DELETE",
+    body: {},
+  });
+  await open();
+  await clickButton("Withdraw Sky");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "dependency-requests/ask/decline",
+    method: "POST",
+    body: { reason: "Withdrawn" },
+  });
+});
+
+it("sends the reason with a rejected change", async () => {
+  inbox = {
+    changes: [
+      {
+        run_id: "r9",
+        title: "Calm water",
+        agent: "resting",
+        owner: "you",
+        status: "pending",
+        run_status: "submitted",
+        branch: "age/run-r9",
+        head_commit: "b",
+        files: [],
+        checks: [],
+      },
+    ],
+  };
+  onTestFinished(() => void (inbox = {}));
+  const requests = await openDesk("Reviews");
+  const row = document.querySelector<HTMLDetailsElement>("details.mk-doc")!;
+  await act(async () => {
+    row.open = true;
+    row.dispatchEvent(new Event("toggle"));
+  });
+  await clickButton("Reject");
+  dialog()!.querySelector("textarea")!.value = "Too loud";
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((b) => b.textContent === "Reject")!
+      .click(),
+  );
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "runs/r9/change/reject",
+    method: "POST",
+    body: { head_commit: "b", note: "Too loud" },
+  });
+});
+
+it("does not queue a blocked task", async () => {
+  await openDesk("Tasks", undefined, [
+    {
+      ...task,
+      assignee_member_id: null,
+      assignee_agent_id: "bot",
+      blocked: true,
+    } as never,
+  ]);
+  const queue = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Queue run",
+  );
+  expect(queue!.disabled).toBe(true);
+  expect(document.body.textContent).toContain("Blocked");
+});
+
+it("shows a runner key once", async () => {
+  await openDesk("Team & agents");
+  await clickButton("Connect runner");
+  expect(document.querySelector('[value="sample-key"]')).toBeNull();
+  await clickButton("Create key");
+  expect(document.querySelector('[value="sample-key"]')).toBeTruthy();
+  await escape();
+  await clickButton("Connect runner");
+  expect(document.querySelector('[value="sample-key"]')).toBeNull();
 });

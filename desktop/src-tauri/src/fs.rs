@@ -5453,7 +5453,7 @@ pub async fn clone_repo(url: String, parent: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
-fn clone_repo_sync(url: &str, parent: &str) -> Result<String, String> {
+pub(crate) fn clone_repo_sync(url: &str, parent: &str) -> Result<String, String> {
     let url = url.trim();
     if !is_git_url(url) {
         return Err("Enter an https, ssh, or git URL".into());

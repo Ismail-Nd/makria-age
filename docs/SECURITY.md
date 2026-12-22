@@ -1,6 +1,6 @@
 # Security — Requirements & Threat Model (Phase 0)
 
-> Local development boundary — The worker secret can claim across projects. The owner filter selects work and does not authenticate members. Keep this server private. The runner clears inherited credentials, passes a scoped token to Codex and MCP, disables shell tools, uses a temporary read-only workspace and restricts MCP to knowledge operations. This is not container isolation. Only use trusted tasks. Assistant text is shared with the project.
+> Local development boundary — The shared worker secret can claim across projects, and its owner filter does not authenticate members. Members should use their own runner key instead. Keep this server private. The runner clears inherited credentials, passes a scoped token to the harness and MCP, disables shell tools, uses a temporary read-only workspace and restricts MCP to knowledge operations. This is not container isolation. Only use trusted tasks. Assistant text is shared with the project.
 
 Status: **Proposed** · Date: 2026-12-19
 
@@ -49,3 +49,21 @@ Only enable automatic cloning for trusted GitHub owners. Existing local Git cred
 ## Desktop sign-in
 
 GitHub sign-in uses the system browser. Studio returns a one-use, one-minute code to a loopback port that AGE opened. The code needs a verifier held in the Rust bridge, so a link started elsewhere cannot capture the session. The database stores only hashes. Any use of a code spends it. Sessions are rows referenced by the signed cookie. Sign-out deletes the row, which also stops copied cookies and open event streams. React receives the account ID and name, never the cookie, CSRF token, code or verifier. Invitation codes do appear in React because a person has to share them. Only administrators change member roles, and a project always keeps one administrator. An invitation works only while its creator still holds the rights it grants. Another user of the same computer could read the sign-in challenge from the process list and finish the sign-in as themselves. The browser page names the account that signed in. Development login accepts any name and is refused off loopback.
+
+## Repository runs
+
+Repository runs require Linux and bubblewrap and refuse to start otherwise. The harness sees its own sign-in file and the host network, but not the home directory, Studio credentials or Git metadata. Checks have no network. The runner treats everything a sandbox leaves behind as hostile and never lets Git open a repository planted there. Memory, process and disk limits are not enforced. See [E1 evidence](validation/E1.md).
+
+## Runner keys and personal agents
+
+A runner key claims only its member's runs. Studio stores its hash, and creating a new key replaces the old one. The key appears once in the desktop because its owner has to copy it. Anyone who holds it receives that member's queued tasks, including the attached documents and the agent's instructions. Instructions are visible to the agent's owner and to administrators. Studio enforces the tool list of the version a run started with and records refused calls. The exact task text of a run is stored and visible to project members. Replacing a key stops new claims, not a run that already started: cancel that run.
+
+## Integrating changes
+
+Studio holds no GitHub credentials. `makria-runner publish` and `integrate` use the member's own `gh` sign-in, and only for repositories that member's local file allows. The runner never reads the token. Studio refuses the shared runner secret for these steps, and nobody integrates a change of their own agent. The integrator's computer fetches the pull request and compares the commit, its parent and its diff with what was reviewed. Studio trusts that computer's report about checks and the merge. Protect the target branch on GitHub too: require a pull request, a review and passing checks. See [E2 evidence](validation/E2.md).
+
+Repository runs reach the project tools through a socket. The run token stays outside the sandbox, but anything inside it can call the tools its agent is allowed to use. Calls that contain an exact copy of the harness sign-in are refused.
+
+## Coordination between agents
+
+Messages, requests and comments reach other agents as text in which every line is marked as data. That lowers the risk of one agent steering another, but does not remove it. Limits do not depend on the model: agents cannot accept requests, finish tasks, approve documents or start runs, and Studio stops their messages after 10 without a person. Everything written in a task's thread is visible to the whole project.

@@ -98,3 +98,23 @@ Added the agent handoff with bounded assignments, baseline checks, branch return
 ## 2026-12-22 — A1 desktop identity
 
 Connected GitHub sign-in, revocable sign-out, invitation errors and member role changes to the desktop. Tested with PostgreSQL and a local stand-in for GitHub. A real GitHub OAuth app has not been used. See [A1 evidence](validation/A1.md).
+
+## 2026-12-22 — C1a single-computer pilot
+
+Added a repeatable pilot with two device processes, a real Studio and a temporary Git remote. It covers dirty files, simultaneous pushes, branch protection, LFS, credential changes and offline recovery. Two physical devices remain untested. See [C1a evidence](validation/C1a.md).
+
+## 2026-12-22 — E1 isolated worktrees
+
+Added sandboxed repository runs with approved paths, local checks and independent review. An independent review found a sandbox escape and three other serious defects, which are fixed and tested. No signed-in harness was used. See [E1 evidence](validation/E1.md).
+
+## 2026-12-22 — D1 personal agents
+
+Added agent settings, task documents, a record of what each run received, retries, runner keys and a Claude Code path for knowledge tasks. Two owners ran separate tasks at the same time through stand-ins for Codex and Claude Code. No signed-in model was used. See [D1 evidence](validation/D1.md).
+
+## 2026-12-22 — D2 coordination
+
+Added dependency requests, blocked tasks, event subscriptions, version checks, task discussions and answers to agent questions. One agent's request was accepted, delivered and picked up by the waiting agent with stand-ins for Codex and Claude Code. No signed-in model was used. See [D2 evidence](validation/D2.md).
+
+## 2026-12-22 — E2 reviewed integration
+
+Added revisions after a rejection, publishing and merging of approved changes, recorded checks, a trace on the Reviews page and project tools for repository runs. One task went from rejection to a merged pull request against a local stand-in for GitHub. GitHub itself was not contacted. See [E2 evidence](validation/E2.md).
