@@ -135,4 +135,5 @@ Review the actual diff, rerun relevant tests on an integration branch and resolv
 | D1 | In review | [Evidence](validation/D1.md). Needs a signed-in harness for a live run. |
 | D2 | In review | [Evidence](validation/D2.md). Needs a signed-in harness for a live run. |
 | E1 | In review | [Evidence](validation/E1.md). Needs a signed-in harness for a live run. |
+| E2 | In review | [Evidence](validation/E2.md). Needs a sandbox GitHub repository and two signed-in accounts. |
 | Others through H1 | Waiting | Follow the dependency column. |

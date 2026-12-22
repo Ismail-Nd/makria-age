@@ -150,3 +150,8 @@ Use Git for versioned game files and one Studio database for project metadata. R
 **Status:** Accepted for package D2, 2026-12-22
 **Decision:** Agents ask for work with structured requests, and the asked agent's owner decides. Subscriptions run from the project's event log with a saved position. Finishing a task is the only event that can start a run, and only for agents whose owner turned it on.
 **Consequences:** Messages never start work. Agents stop writing on a task after 10 messages without a person. Work based on an outdated version is refused and has to be redone from the current one.
+
+### Integration through members' own accounts
+**Status:** Accepted for package E2, 2026-12-22
+**Decision:** Studio decides who may publish or merge an approved change and records it. The work happens on members' computers with their own `gh` sign-in. The person who merges is never the agent's owner, and their computer compares the pull request with what was reviewed.
+**Consequences:** Studio needs no GitHub App or token. Merging needs at least one passing check. Studio trusts the integrator's runner to report checks, so the target branch should also be protected on GitHub.
