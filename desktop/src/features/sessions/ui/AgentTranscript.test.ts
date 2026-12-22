@@ -98,7 +98,7 @@ describe("AgentTranscript collapsed work", () => {
       ],
       true,
     );
-    expect(markup).toContain("Using MonoCode");
+    expect(markup).toContain("Using AGE");
     expect(markup).toContain('data-monocode-tool-call="--help"');
     expect(markup).toContain('data-monocode-tool-call="notes.list"');
     expect(markup).toContain("monocode app --help");
@@ -165,7 +165,7 @@ describe("AgentTranscript collapsed work", () => {
     expect(markup).toContain('data-monocode-tool-call="notes.list"');
     expect(markup).toContain("Ran");
     expect(markup).toContain("monocode app notes.list");
-    expect(markup).toContain("Show error details for MonoCode: List notes");
+    expect(markup).toContain("Show error details for AGE: List notes");
     expect(markup).not.toContain("Connection refused");
   });
 

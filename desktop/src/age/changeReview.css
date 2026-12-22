@@ -1,7 +1,9 @@
+/* Layout for the read-only Git review panel. The header is MonoCode's
+ * PaneHeader; buttons, badges and the file dropdown are shared controls. */
 .age-review {
   display: flex;
-  flex-direction: column;
   flex: 1;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -10,113 +12,107 @@
   background: var(--color-background-base);
   color: var(--color-content);
   color-scheme: inherit;
-  font: 12px/1.5 var(--font-sans, system-ui);
+  font: 400 var(--age-body-small) / 1.5 var(--font-sans);
 }
-.age-review-bar,
-.age-review-files {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 12px;
-  background: var(--age-surface);
-  border-bottom: 1px solid var(--color-stroke);
+.age-review-bar {
+  gap: calc(var(--sidebar-control-gap) / 2);
+  padding-inline: var(--command-content-inset) var(--sidebar-content-inset);
 }
 .age-review-bar h2 {
   flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-  margin: 0 0 0 4px;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--age-weight-strong) var(--age-body) / 1.5 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .age-review-bar > svg {
-  color: var(--user-accent-color, var(--color-accent));
+  flex: none;
+  width: var(--age-icon);
+  height: var(--age-icon);
+  color: var(--color-accent);
 }
 .age-review-branch {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(var(--sidebar-control-gap) / 2);
   max-width: 38%;
-  margin-right: 6px;
+  margin-right: var(--sidebar-content-inset);
+  color: var(--age-secondary-label);
+  font-weight: 400;
+}
+.age-review-branch > span {
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--age-secondary-label);
 }
-.age-review :is(.age-review-bar, .age-review-files) svg {
+.age-review-branch > svg {
   flex: none;
-  width: 15px;
-  height: 15px;
-}
-.age-review :is(.age-review-bar, .age-review-files) button {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--control-radius);
-  color: var(--age-secondary-label);
-  cursor: pointer;
-}
-.age-review :is(.age-review-bar, .age-review-files) button:hover:enabled {
-  color: var(--user-accent-color, var(--color-accent));
-  background: var(--color-selection);
-}
-.age-review :is(.age-review-bar, .age-review-files) button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-.age-review :is(button, select):focus-visible {
-  outline: 2px solid var(--user-accent-color, var(--color-accent));
-  outline-offset: 1px;
+  width: var(--age-icon);
+  height: var(--age-icon);
 }
 .age-review-files {
-  background: var(--color-background-base);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(var(--sidebar-control-gap) / 2);
+  padding: calc(var(--sidebar-control-gap) / 2) var(--sidebar-content-inset)
+    calc(var(--sidebar-control-gap) / 2) var(--floating-content-inset);
+  border-bottom: 1px solid var(--color-stroke);
   color: var(--age-secondary-label);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.age-review-files select {
-  min-width: 0;
-  flex: 1;
-  height: 30px;
-  margin-right: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--color-selection-strong);
-  border-radius: var(--control-radius);
-  background: var(--age-surface);
-  color: var(--color-content);
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.age-review-notice {
-  flex: 1;
+.age-review-file {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 9px;
-  padding: 16px;
-  overflow-wrap: anywhere;
-  text-align: center;
-  color: var(--age-secondary-label);
+  flex: 1;
+  min-width: 0;
+  margin-right: var(--sidebar-content-inset);
 }
-.age-review-notice span {
-  overflow: auto;
+.age-review-file > div {
   max-width: 100%;
 }
+.age-review-notice {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sidebar-control-gap);
+  padding: var(--command-content-inset);
+  color: var(--age-secondary-label);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.age-review-notice span {
+  max-width: 100%;
+  overflow: auto;
+}
 .age-review-notice svg {
-  width: 22px;
-  height: 22px;
+  width: var(--age-icon);
+  height: var(--age-icon);
+}
+.age-review-notice[data-tone="success"] svg {
   color: var(--age-success);
 }
-.age-review-notice[role="alert"] svg {
-  color: var(--user-accent-color, var(--color-accent));
+.age-review-notice[data-tone="error"] {
+  color: var(--age-error);
+}
+.age-review-spin {
+  animation: age-review-spin 1s linear infinite;
+}
+@keyframes age-review-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .age-review-spin {
+    animation: none;
+  }
 }
 @container (max-width: 430px) {
   .age-review-branch {
     display: none;
-  }
-  .age-review-files,
-  .age-review-bar {
-    padding-inline: 7px;
-    gap: 3px;
   }
 }

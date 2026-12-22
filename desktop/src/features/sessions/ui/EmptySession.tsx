@@ -71,7 +71,6 @@ export function EmptySession({
     };
   }, [cwd]);
   const files = root?.cwd === cwd ? root.files : [];
-  const title = project && project.length < 38 ? project : "Game development";
   return (
     <div
       ref={lockOverscroll}
@@ -89,29 +88,18 @@ export function EmptySession({
         // pane edges, which let the pane scroll a few pixels both ways.
         <div className="pointer-events-none relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col overflow-clip px-1.5 pt-6 pb-1.5">
           <div aria-hidden className="flex-[1_1_0px]" />
-          <div className="ag-greeting">
-            <img src="/age.svg" alt="" width="34" />
-            <h3>What would you like to work on?</h3>
-            <p>Describe a game task or attach a reference for your agent.</p>
+          <div className="age-greeting">
+            <img src="/age.svg" alt="" />
+            <h1>What would you like to work on?</h1>
+            <p>
+              {project ? (
+                <>
+                  <b title={cwd}>{project}</b> ·{" "}
+                </>
+              ) : null}
+              Describe a game task or attach a reference for your agent.
+            </p>
           </div>
-          <div
-            className="makria-cover pointer-events-auto mb-4 shrink-0"
-            data-custom={!!hasChatBackground}
-          >
-            <div className="makria-caption">
-              <img src="/age.svg" alt="" width="24" height="24" />
-              AGE / Makria Labs
-            </div>
-            <h1 className="truncate" title={project ? cwd : undefined}>
-              {title}
-            </h1>
-            {project && title !== project && (
-              <span className="truncate text-xs text-white/75" title={cwd}>
-                {project}
-              </span>
-            )}
-          </div>
-
           {files.length > 0 && (
             <nav
               aria-label="Game files"
@@ -120,6 +108,7 @@ export function EmptySession({
               {files.map((file) => (
                 <button
                   key={file.path}
+                  className="age-button"
                   title={file.path}
                   onClick={() => onOpenFile(file.path)}
                 >

@@ -710,7 +710,7 @@ it("removes a draft-only conversation with its draft, as a local one", async () 
     false,
   );
   expect(remoteSessionFor("shell")).toBeUndefined();
-  expect(container.textContent).toContain("AGE / Makria Labs");
+  expect(container.textContent).toContain("What would you like to work on?");
 });
 
 it("keeps a sent message visible until the host sync confirms it", async () => {

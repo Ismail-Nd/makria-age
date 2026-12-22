@@ -23,6 +23,8 @@ import {
   RefreshCw,
   X,
 } from "../shared/ui/icons";
+import { PaneHeader } from "../shared/ui/PaneHeader";
+import { SearchableSelect } from "../shared/ui/SearchableSelect";
 import "./changeReview.css";
 
 type Props = { cwd: string; onClose: () => void };
@@ -73,17 +75,18 @@ function CheckoutReview({ cwd, onClose }: Props) {
 
   return (
     <section className="age-review" aria-label="Review changes">
-      <header className="age-review-bar">
+      <PaneHeader className="age-review-bar">
         <GitCompare />
         <h2>Review changes</h2>
         {branch && (
           <span className="age-review-branch" title={cwd}>
             <GitBranch />
-            {branch}
+            <span>{branch}</span>
           </span>
         )}
         <button
           type="button"
+          className="age-icon-button"
           title="Refresh changes"
           aria-label="Refresh changes"
           disabled={!hasProject || (!index && !error)}
@@ -93,19 +96,20 @@ function CheckoutReview({ cwd, onClose }: Props) {
         </button>
         <button
           type="button"
+          className="age-icon-button"
           title="Close review"
           aria-label="Close review"
           onClick={onClose}
         >
           <X />
         </button>
-      </header>
+      </PaneHeader>
       {!hasProject ? (
         <Notice text="Open a project to review changes." />
       ) : error ? (
         <Notice text={error} error />
       ) : !index ? (
-        <Notice text="Reading Git changes…" />
+        <Notice text="Reading Git changes…" loading />
       ) : !selected ? (
         <Notice
           clean={!!branch}
@@ -118,28 +122,34 @@ function CheckoutReview({ cwd, onClose }: Props) {
       ) : (
         <>
           <div className="age-review-files">
-            <select
-              aria-label="Changed file"
-              title={selected.file.relative}
-              value={selected.id}
-              onChange={(event) => setSelection(event.target.value)}
-            >
-              {entries.map(({ id, kind, file }) => (
-                <option key={id} value={id}>
-                  {kind === "staged"
-                    ? "Staged"
-                    : file.status === "untracked"
-                      ? "Untracked"
-                      : "Unstaged"}{" "}
-                  · {file.relative}
-                </option>
-              ))}
-            </select>
+            <div className="age-review-file" title={selected.file.relative}>
+              <SearchableSelect
+                label="Changed file"
+                variant="row"
+                searchPlaceholder="Search changed files…"
+                searchable={entries.length > 8}
+                value={selected.id}
+                options={entries.map(({ id, kind, file }) => ({
+                  value: id,
+                  label:
+                    (kind === "staged"
+                      ? "Staged"
+                      : file.status === "untracked"
+                        ? "Untracked"
+                        : "Unstaged") +
+                    " · " +
+                    file.relative,
+                  keywords: file.relative,
+                }))}
+                onChange={setSelection}
+              />
+            </div>
             <span>
               {current + 1} / {entries.length}
             </span>
             <button
               type="button"
+              className="age-icon-button"
               title="Previous change"
               aria-label="Previous change"
               disabled={!current}
@@ -149,6 +159,7 @@ function CheckoutReview({ cwd, onClose }: Props) {
             </button>
             <button
               type="button"
+              className="age-icon-button"
               title="Next change"
               aria-label="Next change"
               disabled={current + 1 >= entries.length}
@@ -209,7 +220,7 @@ function ReviewFile({
     return () => controller.abort();
   }, [cwd, entry]);
   if (error) return <Notice text={error} error />;
-  if (!models) return <Notice text="Loading diff…" />;
+  if (!models) return <Notice text="Loading diff…" loading />;
   return <UnifiedDiffView files={models} />;
 }
 
@@ -217,14 +228,26 @@ function Notice({
   text,
   error,
   clean,
+  loading,
 }: {
   text: string;
   error?: boolean;
   clean?: boolean;
+  loading?: boolean;
 }) {
   return (
-    <div className="age-review-notice" role={error ? "alert" : "status"}>
-      {error ? <AlertCircle /> : clean ? <CheckCircle /> : null}
+    <div
+      className="age-review-notice"
+      role={error ? "alert" : "status"}
+      data-tone={error ? "error" : clean ? "success" : undefined}
+    >
+      {error ? (
+        <AlertCircle />
+      ) : clean ? (
+        <CheckCircle />
+      ) : loading ? (
+        <RefreshCw className="age-review-spin" />
+      ) : null}
       <span>{text}</span>
     </div>
   );
