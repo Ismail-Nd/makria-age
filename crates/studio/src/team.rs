@@ -6,6 +6,10 @@ pub fn routes() -> Router<App> {
         .route("/projects/{p}", get(project))
         .route("/projects/{p}/repository", axum::routing::patch(repository))
         .route("/projects/{p}/members", get(members))
+        .route(
+            "/projects/{p}/members/{m}",
+            axum::routing::patch(member_roles),
+        )
         .route("/projects/{p}/roles", get(roles).post(new_role))
         .route(
             "/projects/{p}/roles/{r}",
@@ -208,18 +212,7 @@ async fn edit_role(
              WHERE project_id=$1 AND id=$2 RETURNING to_jsonb(roles)",
         ).bind(id).bind(r).bind(b.name).bind(b.description)
         .bind(b.responsibilities).bind(b.permissions).fetch_one(&mut *p.tx).await?;
-    let admin: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM project_members m JOIN member_roles mr ON mr.member_id=m.id
-             JOIN roles r ON r.id=mr.role_id WHERE m.project_id=$1 AND m.status='active' AND
-             $2=ANY(r.permissions))",
-    )
-    .bind(id)
-    .bind(perm::PROJECT_ADMIN)
-    .fetch_one(&mut *p.tx)
-    .await?;
-    if !admin {
-        return Err(CONFLICT);
-    }
+    keep_admin(&mut p).await?;
     p.emit("role.updated", "role", r, v.clone()).await?;
     p.finish(v).await
 }
@@ -238,6 +231,67 @@ async fn delete_role(
         .await?;
     p.emit("role.deleted", "role", r, json!({})).await?;
     p.finish(json!({"id":r})).await
+}
+
+async fn keep_admin(p: &mut Project) -> ResultApi<()> {
+    let admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM project_members m JOIN member_roles mr ON mr.member_id=m.id
+             JOIN roles r ON r.id=mr.role_id WHERE m.project_id=$1 AND m.status='active' AND
+             $2=ANY(r.permissions))",
+    )
+    .bind(p.id)
+    .bind(perm::PROJECT_ADMIN)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if !admin {
+        return Err(CONFLICT);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberRoles {
+    role_ids: Vec<Uuid>,
+}
+
+async fn member_roles(
+    State(a): State<App>,
+    h: Human,
+    Path((id, m)): Path<(Uuid, Uuid)>,
+    Json(b): Json<MemberRoles>,
+) -> ResultApi {
+    let mut p = Project::open(&a.db, id, h, true).await?;
+    p.require(perm::PROJECT_ADMIN)?;
+    let (members, roles): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM project_members WHERE project_id=$1 AND id=$2 AND
+             status='active'),(SELECT count(*) FROM roles WHERE project_id=$1 AND id=ANY($3))",
+    )
+    .bind(id)
+    .bind(m)
+    .bind(&b.role_ids)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    // Unknown and repeated roles are refused. Another project's role looks unknown.
+    if members != 1 || roles != b.role_ids.len() as i64 {
+        return Err(MISSING);
+    }
+    sqlx::query("DELETE FROM member_roles WHERE project_id=$1 AND member_id=$2")
+        .bind(id)
+        .bind(m)
+        .execute(&mut *p.tx)
+        .await?;
+    sqlx::query("INSERT INTO member_roles SELECT $1,$2,unnest($3::uuid[])")
+        .bind(id)
+        .bind(m)
+        .bind(&b.role_ids)
+        .execute(&mut *p.tx)
+        .await?;
+    keep_admin(&mut p).await?;
+    let v = json!({"id":m,"role_ids":b.role_ids});
+    p.emit("member.roles_changed", "member", m, v.clone())
+        .await?;
+    p.finish(v).await
 }
 
 #[derive(Deserialize)]

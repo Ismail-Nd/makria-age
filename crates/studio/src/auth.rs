@@ -16,6 +16,7 @@ pub fn routes(dev: bool) -> Router<App> {
     let mut r = Router::new()
         .route("/auth/github", get(login))
         .route("/auth/github/callback", get(callback))
+        .route("/auth/desktop/token", post(desktop_token))
         .route("/api/v1/session", get(session))
         .route("/logout", post(logout));
     if dev {
@@ -48,9 +49,14 @@ impl FromRequestParts<App> for Human {
         let user = field()?.parse().map_err(|_| UNAUTH)?;
         let csrf = field()?.parse().map_err(|_| UNAUTH)?;
         let expires = field()?.parse().map_err(|_| UNAUTH)?;
-        if expires <= Utc::now().timestamp() {
-            return Err(UNAUTH);
-        }
+        let session = field()?.parse().map_err(|_| UNAUTH)?;
+        let human = Self {
+            user,
+            csrf,
+            expires,
+            session,
+        };
+        human.live(&a.db).await?;
         if !parts.method.is_safe()
             && parts
                 .headers
@@ -61,11 +67,23 @@ impl FromRequestParts<App> for Human {
         {
             return Err(Error(StatusCode::FORBIDDEN, "invalid_csrf"));
         }
-        Ok(Self {
-            user,
-            csrf,
-            expires,
-        })
+        Ok(human)
+    }
+}
+
+impl Human {
+    /// Sign-out deletes the row, so a copied cookie stops working with it.
+    pub async fn live(&self, db: &PgPool) -> ResultApi<()> {
+        if self.expires <= Utc::now().timestamp() {
+            return Err(UNAUTH);
+        }
+        sqlx::query("SELECT FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>now()")
+            .bind(self.session)
+            .bind(self.user)
+            .fetch_optional(db)
+            .await?
+            .ok_or(UNAUTH)?;
+        Ok(())
     }
 }
 
@@ -78,26 +96,54 @@ fn cookie(a: &App, name: &'static str, value: String) -> Cookie<'static> {
         .build()
 }
 
-fn signed_in(a: &App, jar: SignedCookieJar, id: Uuid) -> Response {
+async fn signed_in(a: &App, jar: SignedCookieJar, id: Uuid) -> ResultApi<Response> {
+    sqlx::query("DELETE FROM sessions WHERE expires_at<=now()")
+        .execute(&a.db)
+        .await?;
+    let expires = Utc::now().timestamp() + 43200;
+    let session: Uuid = sqlx::query_scalar(
+        "INSERT INTO sessions(user_id,expires_at) VALUES($1,to_timestamp($2)) RETURNING id",
+    )
+    .bind(id)
+    .bind(expires as f64)
+    .fetch_one(&a.db)
+    .await?;
     let csrf = Uuid::new_v4();
-    let value = format!("{id}.{csrf}.{}", Utc::now().timestamp() + 43200);
-    (
-        jar.add(cookie(a, "studio", value)),
+    Ok((
+        jar.add(cookie(
+            a,
+            "studio",
+            format!("{id}.{csrf}.{expires}.{session}"),
+        )),
         [("x-csrf-token", csrf.to_string())],
         Redirect::to("/"),
     )
-        .into_response()
+        .into_response())
 }
 
-async fn session(h: Human) -> Json<Value> {
-    Json(json!({"user_id":h.user,"csrf_token":h.csrf}))
+async fn session(State(a): State<App>, h: Human) -> ResultApi {
+    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id=$1")
+        .bind(h.user)
+        .fetch_one(&a.db)
+        .await?;
+    Ok(Json(
+        json!({"user_id":h.user,"name":name,"csrf_token":h.csrf}),
+    ))
 }
 
-async fn logout(_: Human, jar: SignedCookieJar) -> impl IntoResponse {
-    (
+async fn logout(
+    State(a): State<App>,
+    h: Human,
+    jar: SignedCookieJar,
+) -> ResultApi<impl IntoResponse> {
+    sqlx::query("DELETE FROM sessions WHERE id=$1")
+        .bind(h.session)
+        .execute(&a.db)
+        .await?;
+    Ok((
         jar.remove(Cookie::build("studio").path("/").build()),
         StatusCode::NO_CONTENT,
-    )
+    ))
 }
 
 #[derive(Deserialize)]
@@ -121,25 +167,60 @@ async fn dev_login(
     .bind(q.user)
     .fetch_one(&a.db)
     .await?;
-    Ok(signed_in(&a, jar, id))
+    signed_in(&a, jar, id).await
 }
 
 type Github = BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 fn github(a: &App) -> ResultApi<Github> {
     let (id, secret) = a.config.github.clone().ok_or(MISSING)?;
+    let web = &a.config.github_web;
     Ok(BasicClient::new(ClientId::new(id))
         .set_client_secret(ClientSecret::new(secret))
-        .set_auth_uri(AuthUrl::new("https://github.com/login/oauth/authorize".into()).unwrap())
-        .set_token_uri(TokenUrl::new("https://github.com/login/oauth/access_token".into()).unwrap())
+        .set_auth_uri(AuthUrl::new(format!("{web}/login/oauth/authorize")).map_err(|_| INTERNAL)?)
+        .set_token_uri(
+            TokenUrl::new(format!("{web}/login/oauth/access_token")).map_err(|_| INTERNAL)?,
+        )
         .set_redirect_uri(
             RedirectUrl::new(format!("{}/auth/github/callback", a.config.studio_url))
                 .map_err(|_| INTERNAL)?,
         ))
 }
 
-async fn login(State(a): State<App>, jar: SignedCookieJar) -> ResultApi<Response> {
+/// Present when AGE desktop opened the browser. The result returns to a loopback
+/// port on the same computer and is useless without the verifier AGE kept.
+#[derive(Deserialize)]
+struct Desktop {
+    port: Option<u16>,
+    challenge: Option<String>,
+}
+
+impl Desktop {
+    fn target(self) -> ResultApi<Option<(u16, String)>> {
+        match (self.port, self.challenge) {
+            (None, None) => Ok(None),
+            (Some(port), Some(challenge))
+                if port >= 1024
+                    && challenge.len() == 64
+                    && challenge.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Ok(Some((port, challenge.to_lowercase())))
+            }
+            _ => Err(INVALID),
+        }
+    }
+}
+
+async fn login(
+    State(a): State<App>,
+    jar: SignedCookieJar,
+    Query(q): Query<Desktop>,
+) -> ResultApi<Response> {
+    let desktop = q.target()?;
     let (url, state) = github(&a)?.authorize_url(CsrfToken::new_random).url();
-    let value = format!("{}.{}", state.secret(), Utc::now().timestamp() + 600);
+    let mut value = format!("{}.{}", state.secret(), Utc::now().timestamp() + 600);
+    if let Some((port, challenge)) = desktop {
+        value += &format!(".{port}.{challenge}");
+    }
     Ok((
         jar.add(cookie(&a, "oauth_state", value)),
         Redirect::to(url.as_str()),
@@ -149,7 +230,7 @@ async fn login(State(a): State<App>, jar: SignedCookieJar) -> ResultApi<Response
 
 #[derive(Deserialize)]
 struct Callback {
-    code: String,
+    code: Option<String>,
     state: String,
 }
 
@@ -166,23 +247,86 @@ async fn callback(
     Query(q): Query<Callback>,
 ) -> ResultApi<Response> {
     let saved = jar.get("oauth_state").ok_or(DENIED)?;
-    let (state, until) = saved.value().split_once('.').ok_or(DENIED)?;
+    let saved: Vec<_> = saved.value().split('.').collect();
+    let (state, until, desktop) = match saved[..] {
+        [state, until] => (state, until, None),
+        [state, until, port, challenge] => (state, until, Some((port, challenge))),
+        _ => return Err(DENIED),
+    };
     if q.state != state || until.parse::<i64>().unwrap_or_default() <= Utc::now().timestamp() {
         return Err(DENIED);
     }
+    let jar = jar.remove(Cookie::build("oauth_state").path("/").build());
+    let id = identify(&a, q.code).await;
+    let Some((port, challenge)) = desktop else {
+        return signed_in(&a, jar, id?).await;
+    };
+    // The loopback address is fixed. Only its port came from the browser.
+    let back = |key: &str, value: &str| {
+        let to = format!("http://127.0.0.1:{port}/age?state={challenge}&{key}={value}");
+        (jar, Redirect::to(&to)).into_response()
+    };
+    let id = match id {
+        Ok(id) => id,
+        Err(e) => return Ok(back("error", e.1)),
+    };
+    let code = token();
+    sqlx::query("DELETE FROM desktop_logins WHERE expires_at<=now()")
+        .execute(&a.db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO desktop_logins(code_hash,challenge,user_id) VALUES($1,decode($2,'hex'),$3)",
+    )
+    .bind(hash(&code))
+    .bind(challenge)
+    .bind(id)
+    .execute(&a.db)
+    .await?;
+    Ok(back("code", &code))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Exchange {
+    code: String,
+    verifier: String,
+}
+
+async fn desktop_token(
+    State(a): State<App>,
+    jar: SignedCookieJar,
+    Json(b): Json<Exchange>,
+) -> ResultApi<Response> {
+    // A code is spent by its first use, including one with the wrong verifier.
+    let (challenge, id, fresh): (Vec<u8>, Uuid, bool) = sqlx::query_as(
+        "DELETE FROM desktop_logins WHERE code_hash=$1 RETURNING challenge,user_id,expires_at>now()",
+    )
+    .bind(hash(&b.code))
+    .fetch_optional(&a.db)
+    .await?
+    .ok_or(UNAUTH)?;
+    if !fresh || challenge != hash(&b.verifier) {
+        return Err(UNAUTH);
+    }
+    signed_in(&a, jar, id).await
+}
+
+/// Exchange GitHub's code for a profile. The GitHub token is dropped here.
+async fn identify(a: &App, code: Option<String>) -> ResultApi<Uuid> {
+    let code = code.ok_or(DENIED)?;
     let http = reqwest::Client::builder()
         .user_agent("makria-studio")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|_| INTERNAL)?;
-    let token = github(&a)?
-        .exchange_code(AuthorizationCode::new(q.code))
+    let token = github(a)?
+        .exchange_code(AuthorizationCode::new(code))
         .request_async(&http)
         .await
         .map_err(|_| UNAUTH)?;
     let profile: Profile = http
-        .get("https://api.github.com/user")
+        .get(format!("{}/user", a.config.github_api))
         .bearer_auth(token.access_token().secret())
         .send()
         .await
@@ -191,7 +335,7 @@ async fn callback(
         .json()
         .await
         .map_err(|_| UNAUTH)?;
-    let id = sqlx::query_scalar(
+    Ok(sqlx::query_scalar(
         "INSERT INTO users(name,github_login,github_user_id,avatar) VALUES($1,$1,$2,$3)
              ON CONFLICT(github_user_id) DO UPDATE SET
              name=$1,github_login=$1,avatar=$3,updated_at=now() RETURNING id",
@@ -200,12 +344,7 @@ async fn callback(
     .bind(profile.id)
     .bind(profile.avatar_url)
     .fetch_one(&a.db)
-    .await?;
-    Ok(signed_in(
-        &a,
-        jar.remove(Cookie::build("oauth_state").path("/").build()),
-        id,
-    ))
+    .await?)
 }
 
 #[cfg(test)]
@@ -224,6 +363,8 @@ mod tests {
                 bind_addr: "127.0.0.1:8080".parse().unwrap(),
                 studio_url: "https://example.test".into(),
                 github: Some(("client".into(), "secret".into())),
+                github_web: GITHUB_WEB.into(),
+                github_api: GITHUB_API.into(),
                 session_secret: "s".repeat(40),
                 dev_login: false,
                 runner_secret: None,
@@ -236,6 +377,9 @@ mod tests {
             ("/dev/login?user=alice", 404),
             ("/auth/github", 303),
             ("/auth/github/callback?code=abc&state=invalid", 403),
+            ("/auth/github?port=5000", 400),
+            ("/auth/github?port=80&challenge=00", 400),
+            ("/auth/github?port=5000&challenge=evil.example", 400),
             ("/api/v1/session", 401),
         ] {
             let response = routes

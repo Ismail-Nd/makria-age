@@ -27,8 +27,36 @@ pub struct Config {
     pub studio_url: String,
     pub session_secret: String,
     pub github: Option<(String, String)>,
+    pub github_web: String,
+    pub github_api: String,
     pub runner_secret: Option<String>,
     pub dev_login: bool,
+}
+
+pub const GITHUB_WEB: &str = "https://github.com";
+pub const GITHUB_API: &str = "https://api.github.com";
+
+fn loopback(url: &reqwest::Url) -> bool {
+    matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+/// Development sign-in accepts any name, so it never leaves this computer.
+fn check_dev_login(bind: SocketAddr, studio_url: &str) -> Result<(), &'static str> {
+    if bind.ip().is_loopback() && reqwest::Url::parse(studio_url).is_ok_and(|u| loopback(&u)) {
+        Ok(())
+    } else {
+        Err("STUDIO_DEV_LOGIN requires a loopback BIND_ADDR and STUDIO_URL")
+    }
+}
+
+/// GitHub credentials go to these origins. Plain HTTP is only for a loopback test provider.
+fn origin(value: String) -> Result<String, &'static str> {
+    let url = reqwest::Url::parse(&value).map_err(|_| "Invalid GitHub origin")?;
+    if url.scheme() == "https" || (url.scheme() == "http" && loopback(&url)) {
+        Ok(value.trim_end_matches('/').into())
+    } else {
+        Err("GitHub origins require HTTPS or loopback")
+    }
 }
 
 impl Config {
@@ -49,17 +77,24 @@ impl Config {
             (None, None) => None,
             _ => return Err("Set both GitHub credentials or neither".into()),
         };
+        let studio_url: String = optional("STUDIO_URL")
+            .unwrap_or_else(|| format!("http://{bind_addr}"))
+            .trim_end_matches('/')
+            .into();
+        let dev_login = optional("STUDIO_DEV_LOGIN").as_deref() == Some("1");
+        if dev_login {
+            check_dev_login(bind_addr, &studio_url)?;
+        }
         Ok(Self {
             database_url: env::var("DATABASE_URL")?,
             bind_addr,
-            studio_url: optional("STUDIO_URL")
-                .unwrap_or_else(|| format!("http://{bind_addr}"))
-                .trim_end_matches('/')
-                .into(),
+            studio_url,
             session_secret,
             github,
+            github_web: origin(optional("GITHUB_WEB_URL").unwrap_or(GITHUB_WEB.into()))?,
+            github_api: origin(optional("GITHUB_API_URL").unwrap_or(GITHUB_API.into()))?,
             runner_secret: optional("RUNNER_SHARED_SECRET"),
-            dev_login: optional("STUDIO_DEV_LOGIN").as_deref() == Some("1"),
+            dev_login,
         })
     }
 }
@@ -109,7 +144,10 @@ async fn ready(State(app): State<App>) -> Result<Json<Value>, StatusCode> {
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(Json(json!({"service":"makria-studio","protocol":1})))
+    let sign_in = json!({"github":app.config.github.is_some(),"dev":app.config.dev_login});
+    Ok(Json(
+        json!({"service":"makria-studio","protocol":1,"sign_in":sign_in}),
+    ))
 }
 
 async fn headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
@@ -200,6 +238,7 @@ struct Human {
     user: Uuid,
     csrf: Uuid,
     expires: i64,
+    session: Uuid,
 }
 
 type Tx = Transaction<'static, Postgres>;
@@ -292,5 +331,25 @@ mod tests {
         assert!(authorize(&[], perm::TASK_CREATE).is_err());
         assert!(authorize(&[perm::TASK_CREATE.into()], perm::TASK_ASSIGN).is_err());
         assert!(authorize(&[perm::PROJECT_ADMIN.into()], perm::TASK_ASSIGN).is_ok());
+    }
+    #[test]
+    fn dev_login_and_plain_http_stay_on_loopback() {
+        for (bind, url, ok) in [
+            ("127.0.0.1:8080", "http://127.0.0.1:8080", true),
+            ("[::1]:8080", "http://localhost:8080", true),
+            ("0.0.0.0:8080", "http://127.0.0.1:8080", false),
+            ("127.0.0.1:8080", "https://studio.example", false),
+            ("127.0.0.1:8080", "http://127.0.0.1.example", false),
+        ] {
+            assert_eq!(check_dev_login(bind.parse().unwrap(), url).is_ok(), ok);
+        }
+        for (url, ok) in [
+            ("https://github.com/", true),
+            ("http://127.0.0.1:9", true),
+            ("http://github.com", false),
+            ("ftp://localhost", false),
+        ] {
+            assert_eq!(origin(url.into()).is_ok(), ok);
+        }
     }
 }
