@@ -6,13 +6,13 @@ C1a is the part of C1 that one computer can test. The physical pilot still needs
 
 ## How it works
 
-Each device is a separate process running AGE's real bridge and sync code, with its own session, home folder, Git settings and checkout. Both use a real Studio and a temporary bare Git remote through a local stand-in for GitHub's SSH service. Devices ignore the computer's own Git settings, so the pilot cannot reach a real remote. A disposable database schema and folder are removed at the end.
+Each device is a separate process running AGE's real bridge and sync code, with its own session, home folder, Git settings and checkout. Both use a real Studio and a temporary bare Git remote through a local stand-in for GitHub's SSH service. Devices ignore the computer's own Git settings, and Git may use only the stand-in, so the pilot cannot reach a real remote. A disposable database schema and folder are removed at the end.
 
 ```sh
 DATABASE_URL=postgres://… desktop/tests/two-device-pilot.sh
 ```
 
-It passed four times in a row, about 5 seconds each after building.
+It takes under 15 seconds after building.
 
 ## Results
 
@@ -23,16 +23,22 @@ It passed four times in a row, about 5 seconds each after building.
 | Dirty files survive | Edited, untracked and ignored files were untouched while sync paused, then sync resumed. |
 | Divergence pauses sync | When both pushed at once, one won. The other kept its commit and paused until merged. |
 | Protected branches | The push was refused and the commit kept. A separate review branch was accepted. |
-| Git LFS | Large files arrived with full content. With the stored object missing, the checkout stayed on its old commit and clean, and recovered later. |
-| Changed credentials | Revoked and read-only access both failed without changes, then recovered. |
+| Git LFS | Large files arrived with full content. With a stored object missing, a commit that also edited and deleted ordinary files changed nothing. It arrived in full once the object returned. |
+| Changed credentials | Revoked, read-only and stalled access failed without changes, then recovered. |
 | Offline recovery | Offline commits were pushed on reconnection. Both devices stayed signed in through a Studio restart. |
 | Sign-out | Signing out one device left the other signed in. |
 
 ## Actual failures recorded
 
-- AGE shows a blocked fast-forward for a missing LFS object. The message named no cause, so it now mentions ignored files and LFS.
+- **Fixed:** a missing LFS object left other files half-updated and sync stuck. An independent review found this. AGE now downloads LFS files before changing the checkout.
+- **Fixed:** a remote that never answered blocked every later sync. AGE now gives up on reaching it after 30 seconds.
 - A change attempted while Studio is offline is refused and not saved for later. The member must repeat it.
 - The first pilot run tried to reach github.com because this computer rewrites SSH addresses. Devices are now isolated from inherited Git settings.
+
+## Known limits
+
+- A connection that stalls during a large transfer, after answering, has no time limit.
+- If someone changes files in the instant between AGE's last check and Git's update, Git's own protection applies.
 
 ## Needs two computers
 

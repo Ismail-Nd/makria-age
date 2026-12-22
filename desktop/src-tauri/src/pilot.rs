@@ -53,7 +53,12 @@ fn isolated(program: impl AsRef<std::ffi::OsStr>, home: &Path) -> Command {
             command.env_remove(name);
         }
     }
-    command.env("HOME", home).env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        // The stand-in is reached over ssh and LFS over file. Nothing else is allowed.
+        .env("GIT_ALLOW_PROTOCOL", "ssh:file");
     command
 }
 
@@ -74,7 +79,7 @@ impl Device {
         fs::write(
             &ssh,
             format!(
-                "#!/bin/sh\nfor last; do :; done\ncase \"$(cat '{0}/network'):$last\" in\nup:*|readonly:git-upload-pack*) cd '{1}/remote' && eval \"$last\";;\n*) echo 'Permission denied (publickey).' >&2; exit 255;;\nesac\n",
+                "#!/bin/sh\nfor last; do :; done\ncase \"$(cat '{0}/network'):$last\" in\nup:*|readonly:git-upload-pack*) cd '{1}/remote' && eval \"$last\";;\nstalled:*) exec sleep 8;;\n*) echo 'Permission denied (publickey).' >&2; exit 255;;\nesac\n",
                 home.display(),
                 base.display()
             ),
@@ -282,7 +287,7 @@ fn two_device_pilot() {
     let accept = format!("invitations/{}/accept", invite["token"].as_str().unwrap());
     b.api("POST", &accept, json!({})).unwrap();
     refused(c.api("POST", &accept, json!({})), "already used");
-    assert!(c.api("GET", &desk, Value::Null).is_err());
+    refused(c.api("GET", &desk, Value::Null), "Studio rejected");
     a.api(
         "PATCH",
         &format!("{project}/repository"),
@@ -403,10 +408,14 @@ fn two_device_pilot() {
     refused(a.sync(), "Push rejected");
     assert_eq!((a.head(), b.sync().unwrap()), (waiting, "current".into()));
     assert_eq!(b.head(), known);
+    a.network("stalled");
+    let started = Instant::now();
+    refused(a.sync(), "Check your connection");
+    assert!(started.elapsed() < Duration::from_secs(7));
     a.network("up");
     assert_eq!(a.sync().unwrap(), "pushed");
     assert_eq!(b.sync().unwrap(), "updated");
-    step("revoked and read-only credentials failed safely; restored access recovered");
+    step("revoked, read-only and stalled access failed safely; restored access recovered");
 
     b.network("offline");
     b.commit("map.txt", "offline one\n");
@@ -443,14 +452,20 @@ fn two_device_pilot() {
     assert_eq!(b.sync().unwrap(), "updated");
     assert_eq!(b.read("rock.bin"), big);
     let leaves = "leaf ".repeat(4000);
+    // Ordinary changes in the same commit must not be half-applied when an object is missing.
+    a.write("map.txt", "with trees\n");
+    a.git(&["rm", "-q", "ana.txt"]);
+    a.write("rock.bin", &leaves);
+    a.git(&["add", "map.txt", "rock.bin"]);
     a.commit("tree.bin", &leaves);
     assert_eq!(a.sync().unwrap(), "pushed");
     let (store, away) = (central.join("lfs"), base.join("lfs-away"));
     fs::rename(&store, &away).unwrap();
     let held = b.head();
-    refused(b.sync(), "Git LFS");
+    refused(b.sync(), "Git LFS files could not be downloaded");
     assert_eq!(b.head(), held);
     assert_eq!(b.git(&["status", "--porcelain"]), "");
+    assert_eq!(b.read("rock.bin"), big);
     // The client may have recreated an empty store while looking for the object.
     let _ = fs::remove_dir_all(&store);
     fs::rename(&away, &store).unwrap();
