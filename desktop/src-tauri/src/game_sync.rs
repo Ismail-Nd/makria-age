@@ -84,7 +84,7 @@ fn clean(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn sync(
+pub(crate) fn sync(
     root: &Path,
     approved: &str,
     push: bool,
@@ -162,7 +162,7 @@ fn sync(
                 ],
             )? != 0
             {
-                return Err("Fast-forward blocked. Inspect your checkout in the IDE.".into());
+                return Err("Fast-forward blocked. An ignored local file or missing Git LFS content can cause this. Inspect your checkout in the IDE.".into());
             }
             return Ok("updated");
         }

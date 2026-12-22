@@ -270,7 +270,7 @@ fn sign_in_methods() -> Result<Value, String> {
     Ok(json!({"github":ready["sign_in"]["github"] == true,"dev":ready["sign_in"]["dev"] == true}))
 }
 
-fn request(method: String, path: String, body: Value) -> Result<Value, String> {
+pub(crate) fn request(method: String, path: String, body: Value) -> Result<Value, String> {
     match (method.as_str(), path.as_str()) {
         ("GET", "sign-in") => return sign_in_methods(),
         ("POST", "login") => return dev_sign_in(&body),
