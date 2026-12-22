@@ -17,6 +17,7 @@ Comment=Develop a shared game with your team and personal agents
 Exec="$root/desktop/start.sh"
 Icon=$root/desktop/public/age.svg
 Terminal=false
+StartupWMClass=makria-age
 Categories=Development;IDE;
 X-Makria-Launcher=true
 DESKTOP
