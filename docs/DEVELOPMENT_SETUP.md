@@ -70,7 +70,7 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | POST, DELETE | `/tasks/{id}/documents` | POST `{"artifact_id":"…"}` or DELETE with `/{artifact_id}` appended |
 | GET, POST | `/tasks/{id}/comments` | The task's thread. POST `{"body":"…"}` |
 | PATCH | `/tasks/{id}/discussion` | `{"closed":true}` stops agents from writing there |
-| POST | `/dependency-requests/{id}/accept`, `/dependency-requests/{id}/decline` | Owner of the asked agent only. Accept with optional `task_id`, decline with `reason` |
+| POST | `/dependency-requests/{id}/accept`, `/dependency-requests/{id}/decline` | The asked agent's owner accepts, with optional `task_id`. The asking agent's owner and administrators can also decline, with `reason` |
 | POST | `/notices/{id}/dismiss` | Hide a notice about a changed document |
 | POST | `/tasks/{id}/runs`, `/runs/{id}/retry` | Owner queues the assigned agent, or repeats a failed or cancelled run |
 | GET | `/runs/{id}/context` | What the agent was given, opened, found and refused |
