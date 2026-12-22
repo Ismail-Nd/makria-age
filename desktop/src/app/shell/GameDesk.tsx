@@ -1,3 +1,9 @@
+import { Modal } from "../../shared/ui/Modal";
+import { PaneHeader } from "../../shared/ui/PaneHeader";
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from "../../shared/ui/SearchableSelect";
 import { useGameRepository } from "../../age/useGameRepository";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
@@ -102,13 +108,69 @@ const stages = [
   "done",
   "cancelled",
 ];
-const label = (s: string) => s?.replace(/[._]/g, " ") || "Unversioned";
+function label(value: string) {
+  if (!value) return "Unversioned";
+  return value[0].toUpperCase() + value.slice(1).replace(/[._]/g, " ");
+}
+
+function FormSelect({
+  name,
+  label,
+  options,
+  defaultValue,
+  placeholder,
+  disabled,
+  requiredMessage,
+}: {
+  name: string;
+  label: string;
+  options: SearchableSelectOption[];
+  defaultValue?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  requiredMessage?: string;
+}) {
+  const [value, setValue] = useState(
+    options.find((option) => option.value === defaultValue)?.value ??
+      (placeholder ? "" : (options[0]?.value ?? "")),
+  );
+  return (
+    <div className="mk-field">
+      <span>{label}</span>
+      <SearchableSelect
+        label={label}
+        value={value}
+        options={options}
+        onChange={setValue}
+        placeholder={placeholder}
+        disabled={disabled}
+      />
+      <input
+        type="hidden"
+        name={name}
+        value={value}
+        disabled={disabled}
+        data-required={requiredMessage}
+      />
+    </div>
+  );
+}
+
 function api<T>(path: string, body?: object, method = body ? "POST" : "GET") {
   return invoke<T>("makria_request", { method, path, body: body ?? null });
 }
 function Status({ value }: { value: string }) {
+  const tone = ["proposed", "queued", "in_review", "awaiting_input"].includes(
+    value,
+  )
+    ? "warning"
+    : ["done", "approved", "running"].includes(value)
+      ? "success"
+      : ["failed", "rejected"].includes(value)
+        ? "error"
+        : "neutral";
   return (
-    <span className="mk-tag" data-status={value}>
+    <span className="age-badge" data-tone={tone}>
       {label(value)}
     </span>
   );
@@ -191,6 +253,15 @@ function TeamWorkspace({
   const [run, setRun] = useState<Run>(),
     [events, setEvents] = useState<RecordItem[]>([]);
   const [lastSync, setLastSync] = useState<Date>();
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    // Modal initially focuses its close button. Prefer the first editable field.
+    form.current
+      ?.querySelector<HTMLElement>(
+        'input:not([type="hidden"]), textarea, button[aria-haspopup]',
+      )
+      ?.focus();
+  }, [modal, token]);
   const generation = useRef(0);
   const prefix = "projects/" + project?.id + "/";
   const pending = desk?.docs.filter((d) => d.status === "proposed") ?? [];
@@ -296,9 +367,15 @@ function TeamWorkspace({
         e.preventDefault();
         e.stopImmediatePropagation();
         if (gameActive && !modal) setOpenDesk(!openDesk);
-      } else if (openDesk && e.key === "Escape" && !busy) {
-        if (modal) setModal("");
-        else setOpenDesk(false);
+      } else if (
+        openDesk &&
+        !modal &&
+        !busy &&
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !document.querySelector("[data-dialog-popover]")
+      ) {
+        setOpenDesk(false);
         setError("");
       }
     };
@@ -403,19 +480,21 @@ function TeamWorkspace({
     rows.length ? (
       rows.map((t) => (
         <div key={t.id} className="mk-row">
-          <button className="mk-item" onClick={() => show("Task details", t)}>
-            <small>{t.key}</small>
+          <div className="mk-item">
             <strong>{t.title}</strong>
-            <span>{who(t.assignee_agent_id || t.assignee_member_id)}</span>
-            {t.dependencies.length > 0 && (
-              <span>
-                Requires{" "}
-                {t.dependencies
-                  .map((id) => desk?.tasks.find((x) => x.id === id)?.key)
-                  .join(", ")}
-              </span>
-            )}
-          </button>
+            <span>
+              {t.key} · {who(t.assignee_agent_id || t.assignee_member_id)}
+              {t.dependencies.length > 0 && (
+                <>
+                  {" "}
+                  · Requires{" "}
+                  {t.dependencies
+                    .map((id) => desk?.tasks.find((x) => x.id === id)?.key)
+                    .join(", ")}
+                </>
+              )}
+            </span>
+          </div>
           <Status value={t.status} />
           {can("agent.run.own") &&
             desk?.agents.some(
@@ -423,6 +502,7 @@ function TeamWorkspace({
             ) &&
             !["done", "cancelled"].includes(t.status) && (
               <button
+                className="age-button mk-queue"
                 disabled={
                   busy ||
                   desk.runs.some(
@@ -438,47 +518,86 @@ function TeamWorkspace({
                 Queue run
               </button>
             )}
+          <button
+            className="age-icon-button mk-open"
+            aria-label={`Task details: ${t.key} ${t.title}`}
+            onClick={() => show("Task details", t)}
+          >
+            <ChevronRight />
+          </button>
         </div>
       ))
     ) : (
       <Empty>No tasks here yet.</Empty>
     );
   const runs = desk?.runs.map((r) => (
-    <button className="mk-row" key={r.id} onClick={() => history(r)}>
+    <div className="mk-row" key={r.id}>
       <Bot />
       <div className="mk-item">
         <strong>{r.title}</strong>
         <span>@{r.agent}</span>
       </div>
       <Status value={r.status} />
-      <ChevronRight />
-    </button>
+      <button
+        className="age-icon-button mk-open"
+        aria-label={`Run history: ${r.title} @${r.agent}`}
+        onClick={() => history(r)}
+      >
+        <ChevronRight />
+      </button>
+    </div>
   ));
   const docs = (rows: Doc[]) =>
     rows.length ? (
       rows.map((d) => (
         <details key={d.id + "-" + d.version} className="mk-doc">
-          <summary>
-            <small>
-              {d.key} · v{d.version || 0}
-            </small>{" "}
-            {d.title} <Status value={d.status} />
+          <summary className="mk-row">
+            <FileScript />
+            <span className="mk-item">
+              <strong>{d.title}</strong>
+              <span>
+                {d.key} · v{d.version || 0} · {label(d.kind)} · {d.author}
+              </span>
+            </span>
+            <Status value={d.status} />
+            <ChevronRight />
           </summary>
-          <p>
-            {label(d.kind)} · {d.author}
-          </p>
-          <pre>{d.body}</pre>
-          <div className="mk-actions">
-            {can("artifact.propose") && (
-              <button onClick={() => show("Revise document", undefined, d)}>
-                Revise
-              </button>
-            )}
-            {d.status === "proposed" && can("artifact.approve:" + d.kind) && (
-              <>
-                {d.agentOwner !== desk?.member ? (
+          <div className="mk-details">
+            <pre>{d.body}</pre>
+            <div className="mk-actions mk-end">
+              {can("artifact.propose") && (
+                <button
+                  className="age-button"
+                  onClick={() => show("Revise document", undefined, d)}
+                >
+                  Revise
+                </button>
+              )}
+              {d.status === "proposed" && can("artifact.approve:" + d.kind) && (
+                <>
+                  {d.agentOwner !== desk?.member ? (
+                    <button
+                      className="age-button"
+                      disabled={busy}
+                      onClick={() =>
+                        void mutate(
+                          "artifacts/" +
+                            d.id +
+                            "/versions/" +
+                            d.version +
+                            "/approve",
+                          {},
+                        )
+                      }
+                    >
+                      Approve
+                    </button>
+                  ) : (
+                    <span>Independent review required</span>
+                  )}
                   <button
-                    className="mk-primary"
+                    className="age-button"
+                    data-variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void mutate(
@@ -486,33 +605,16 @@ function TeamWorkspace({
                           d.id +
                           "/versions/" +
                           d.version +
-                          "/approve",
+                          "/reject",
                         {},
                       )
                     }
                   >
-                    Approve
+                    Reject
                   </button>
-                ) : (
-                  <span>Independent review required</span>
-                )}
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void mutate(
-                      "artifacts/" +
-                        d.id +
-                        "/versions/" +
-                        d.version +
-                        "/reject",
-                      {},
-                    )
-                  }
-                >
-                  Reject
-                </button>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
         </details>
       ))
@@ -526,12 +628,12 @@ function TeamWorkspace({
   const activity = (limit: number) =>
     desk?.activity.slice(0, limit).map((a) => (
       <div className="mk-row" key={a.id}>
-        <span className="mk-dot" />
+        <Clock />
         <div className="mk-item">
           <strong>{label(a.kind)}</strong>
           <span>{a.detail || (a.actor ? who(a.actor) : "Studio")}</span>
         </div>
-        <time>
+        <time className="age-section-label">
           {new Date(a.at).toLocaleString(undefined, {
             month: "short",
             day: "numeric",
@@ -548,20 +650,31 @@ function TeamWorkspace({
   );
   const projectButtons = (
     <>
-      <button className="mk-primary" onClick={() => show("New project")}>
+      <button
+        className="age-button"
+        data-variant={project ? "ghost" : "primary"}
+        onClick={() => show("New project")}
+      >
         <Plus />
         New project
       </button>
-      <button onClick={() => show("Join project")}>Join project</button>
+      <button
+        className="age-button"
+        data-variant={project ? "ghost" : undefined}
+        onClick={() => show("Join project")}
+      >
+        Join project
+      </button>
     </>
   );
   const navigation = (
     <nav aria-label="Shared project" className="ag-project">
-      <h4>Project</h4>
+      <h4 className="age-section-label">Project</h4>
       {tabs.map(([name, Icon]) => (
         <button
           key={name}
-          className="ag-item"
+          className="age-button ag-item"
+          data-variant="ghost"
           aria-label={name}
           aria-current={openDesk && page === name ? "page" : undefined}
           onClick={() => {
@@ -580,81 +693,119 @@ function TeamWorkspace({
     </nav>
   );
   const panel = openDesk ? (
-    <div className="mk-root mk-panel">
-      <main className="mk-shell">
-        {!user ? (
-          <section className="mk-access">
-            <form onSubmit={submit}>
-              <img src="/age.svg" alt="" width="42" />
-              <h2>Connect your team</h2>
-              <p>Choose a local profile to work on your team’s games.</p>
-              <label>
-                Profile name
-                <input
-                  name="alias"
-                  required
-                  maxLength={100}
-                  placeholder="Your alias"
-                  autoFocus
-                />
-              </label>
-              {errorBox}
-              <button className="mk-primary" disabled={busy}>
-                {busy ? "Connecting…" : "Enter studio"}
-                <ChevronRight />
-              </button>
-              <button type="button" onClick={develop}>
+    <main className="mk-panel">
+      {!user ? (
+        <section className="mk-access">
+          <form className="mk-form" onSubmit={submit}>
+            <div className="mk-actions">
+              <img src="/age.svg" alt="" width="24" />
+              <h2 className="mk-title">Connect your team</h2>
+            </div>
+            <p>Choose a local profile to work on your team’s games.</p>
+            <label className="mk-field">
+              Profile name
+              <input
+                className="age-field"
+                name="alias"
+                required
+                maxLength={100}
+                placeholder="Your alias"
+                autoFocus
+              />
+            </label>
+            {errorBox}
+            <div className="mk-actions mk-end">
+              <button
+                className="age-button"
+                data-size="form"
+                data-variant="ghost"
+                type="button"
+                onClick={develop}
+              >
                 <Code />
                 Back to agent
               </button>
-              <small>Local development profile</small>
-            </form>
-          </section>
-        ) : (
-          <>
-            <section className="mk-stage" key={page + project?.id}>
-              <div className="mk-tools">
-                <select
-                  aria-label="Game project"
-                  disabled={busy}
-                  value={project?.id ?? ""}
-                  onChange={(e) => {
-                    const p = projects.find((x) => x.id === e.target.value);
-                    if (p) void perform(() => load(p, true));
-                  }}
-                >
-                  {!project && <option value="">Choose project</option>}
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-
-                <time>
-                  {lastSync ? "Synced " + lastSync.toLocaleTimeString() : ""}
-                </time>
-                <button
-                  disabled={busy}
-                  title="Refresh"
-                  aria-label="Refresh"
-                  onClick={() =>
-                    void perform(() => (project ? load(project) : catalog()))
-                  }
-                >
-                  <RefreshCw />
-                </button>
-                <button aria-label="Close panel" onClick={develop}>
-                  <X />
-                </button>
-              </div>
-              {!modal && errorBox}
-              {(!project || page === "Overview") && (
+              <button
+                className="age-button"
+                data-size="form"
+                data-variant="primary"
+                disabled={busy}
+              >
+                {busy ? "Connecting…" : "Enter studio"}
+                <ChevronRight />
+              </button>
+            </div>
+            <small className="age-section-label">
+              Local development profile
+            </small>
+          </form>
+        </section>
+      ) : (
+        <>
+          <PaneHeader className="mk-tools">
+            <h2>{project ? page : "Overview"}</h2>
+            <SearchableSelect
+              label="Game project"
+              variant="row"
+              disabled={busy || !projects.length}
+              placeholder={projects.length ? "Choose project" : "No projects"}
+              value={project?.id ?? ""}
+              options={projects.map((p) => ({ value: p.id, label: p.name }))}
+              onChange={(value) => {
+                const p = projects.find((x) => x.id === value);
+                if (p) void perform(() => load(p, true));
+              }}
+            />
+            <time
+              className="age-section-label"
+              title={lastSync?.toLocaleTimeString()}
+            >
+              {lastSync && (
+                <>
+                  Synced{" "}
+                  {lastSync.toLocaleTimeString(undefined, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </>
+              )}
+            </time>
+            <button
+              className="age-icon-button"
+              disabled={busy}
+              title="Refresh"
+              aria-label="Refresh"
+              onClick={() =>
+                void perform(() => (project ? load(project) : catalog()))
+              }
+            >
+              <RefreshCw />
+            </button>
+            <button
+              className="age-icon-button"
+              aria-label="Close panel"
+              onClick={develop}
+            >
+              <X />
+            </button>
+          </PaneHeader>
+          <section className="mk-stage" key={page + project?.id}>
+            {!modal && errorBox}
+            {(!project || page === "Overview") && (
+              <div className="mk-intro">
+                <div className="mk-item">
+                  <h1 className="mk-title">
+                    {project?.name ?? "Start a shared game"}
+                  </h1>
+                  {project?.description && <p>{project.description}</p>}
+                </div>
                 <div className="mk-account">
-                  {project && projectButtons}{" "}
+                  {project && projectButtons}
                   <div className="mk-profile">
-                    <b>{user}</b>
+                    <span className="age-section-label">{user}</span>
                     <button
+                      className="age-button"
+                      data-variant="ghost"
                       disabled={busy}
                       onClick={() =>
                         void perform(async () => {
@@ -667,45 +818,40 @@ function TeamWorkspace({
                     </button>
                   </div>
                 </div>
-              )}
-              {!desk || !project ? (
-                <>
-                  <div className="mk-hero">
-                    <small>AGE</small>
-                    <h1>Start a shared game</h1>
-                  </div>
-                  <div className="mk-actions">{projectButtons}</div>
-                </>
-              ) : (
-                <>
-                  {page === "Overview" && (
-                    <>
-                      <div className="mk-hero">
-                        <small>Game project</small>
-                        <h1>{project.name}</h1>
-                        {project.description && <p>{project.description}</p>}
-                      </div>
-                      {repository.panel}
-                      <div className="mk-stats">
-                        {(
-                          [
-                            ["Tasks", open.length, "Open tasks"],
-                            ["Reviews", pending.length, "For review"],
-                            ["Team & agents", desk.agents.length, "Agents"],
-                          ] as const
-                        ).map(([tab, count, text]) => (
-                          <button key={tab} onClick={() => go(tab)}>
-                            <strong>{count}</strong>
-                            {text}
-                            <ChevronRight />
-                          </button>
-                        ))}
-                      </div>
-                      <div className="mk-grid">
-                        <div>
-                          <h2>Active tasks</h2>
-                          {tasks(open.slice(0, 5))}
-                          <h2>Recent runs</h2>
+              </div>
+            )}
+            {!desk || !project ? (
+              <div className="mk-actions">{projectButtons}</div>
+            ) : (
+              <>
+                {page === "Overview" && (
+                  <>
+                    {repository.panel}
+                    <div className="mk-stats">
+                      {(
+                        [
+                          ["Tasks", open.length, "Open tasks"],
+                          ["Reviews", pending.length, "For review"],
+                          ["Team & agents", desk.agents.length, "Agents"],
+                        ] as const
+                      ).map(([tab, count, text]) => (
+                        <button
+                          className="age-button"
+                          key={tab}
+                          onClick={() => go(tab)}
+                        >
+                          <strong>{count}</strong>
+                          {text}
+                          <ChevronRight />
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mk-grid">
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Active tasks</h2>
+                        <div className="mk-list">{tasks(open.slice(0, 5))}</div>
+                        <h2 className="age-section-label">Recent runs</h2>
+                        <div className="mk-list">
                           {runs?.length ? (
                             runs.slice(0, 4)
                           ) : (
@@ -714,46 +860,40 @@ function TeamWorkspace({
                             </Empty>
                           )}
                         </div>
-                        <div>
-                          <h2>Review queue</h2>
-                          {docs(pending.slice(0, 3))}
-                          <h2>Studio activity</h2>
-                          {activity(5)}
-                        </div>
                       </div>
-                    </>
-                  )}
-                  {page !== "Overview" && (
-                    <div className="mk-heading">
-                      <h1>{page}</h1>
-                      {page === "Tasks" && can("task.create") && (
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Review queue</h2>
+                        <div className="mk-list">
+                          {docs(pending.slice(0, 3))}
+                        </div>
+                        <h2 className="age-section-label">Studio activity</h2>
+                        <div className="mk-list">{activity(5)}</div>
+                      </div>
+                    </div>
+                  </>
+                )}
+                {page === "Tasks" && (
+                  <>
+                    <div className="mk-filter">
+                      <input
+                        className="age-field"
+                        placeholder="Filter tasks"
+                        aria-label="Filter tasks"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                      />
+                      {can("task.create") && (
                         <button
-                          className="mk-primary"
+                          className="age-button"
+                          data-variant="primary"
                           onClick={() => show("New task")}
                         >
                           <Plus />
                           New task
                         </button>
                       )}
-                      {page === "Knowledge" && can("artifact.propose") && (
-                        <button
-                          className="mk-primary"
-                          onClick={() => show("New document")}
-                        >
-                          <Plus />
-                          New document
-                        </button>
-                      )}
                     </div>
-                  )}
-                  {page === "Tasks" && (
-                    <>
-                      <input
-                        placeholder="Filter tasks"
-                        aria-label="Filter tasks"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                      />
+                    <div className="mk-list">
                       {tasks(
                         desk.tasks.filter((t) =>
                           (t.key + " " + t.title + " " + label(t.status))
@@ -761,41 +901,56 @@ function TeamWorkspace({
                             .includes(query.toLowerCase()),
                         ),
                       )}
-                    </>
-                  )}
-                  {page === "Team & agents" && (
-                    <>
-                      <div className="mk-actions">
-                        {can("agent.configure.own") && (
-                          <button onClick={() => show("Personal agent")}>
-                            <Plus />
-                            Personal agent
-                          </button>
-                        )}
-                        {can("member.invite") && (
-                          <button onClick={() => show("Invite teammate")}>
-                            Invite teammate
-                          </button>
-                        )}
-                      </div>
-                      <div className="mk-grid">
-                        <div>
-                          <h2>Members</h2>
+                    </div>
+                  </>
+                )}
+                {page === "Team & agents" && (
+                  <>
+                    <div className="mk-actions mk-end">
+                      {can("agent.configure.own") && (
+                        <button
+                          className="age-button"
+                          onClick={() => show("Personal agent")}
+                        >
+                          <Plus />
+                          Personal agent
+                        </button>
+                      )}
+                      {can("member.invite") && (
+                        <button
+                          className="age-button"
+                          data-variant="primary"
+                          onClick={() => show("Invite teammate")}
+                        >
+                          Invite teammate
+                        </button>
+                      )}
+                    </div>
+                    <div className="mk-grid">
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Members</h2>
+                        <div className="mk-list">
                           {desk.members.map((m) => (
                             <div className="mk-row" key={m.id}>
-                              <strong>{m.name}</strong>
-                              {m.roles.join(", ")}
+                              <div className="mk-item">
+                                <strong>{m.name}</strong>
+                                <span>{m.roles.join(", ")}</span>
+                              </div>
                             </div>
                           ))}
                         </div>
-                        <div>
-                          <h2>Personal agents</h2>
+                      </div>
+                      <div className="mk-stack">
+                        <h2 className="age-section-label">Personal agents</h2>
+                        <div className="mk-list">
                           {desk.agents.length ? (
                             desk.agents.map((a) => (
                               <div key={a.id} className="mk-row">
                                 <Bot />
-                                <strong>@{a.handle}</strong>
-                                {who(a.owner)}
+                                <div className="mk-item">
+                                  <strong>@{a.handle}</strong>
+                                  <span>{who(a.owner)}</span>
+                                </div>
                               </div>
                             ))
                           ) : (
@@ -803,18 +958,41 @@ function TeamWorkspace({
                           )}
                         </div>
                       </div>
-                      <h2>Agent runs</h2>
-                      {runs?.length ? runs : <Empty>No agent runs yet.</Empty>}
-                    </>
-                  )}
-                  {page === "Knowledge" && (
-                    <>
+                    </div>
+                    <div className="mk-stack">
+                      <h2 className="age-section-label">Agent runs</h2>
+                      <div className="mk-list">
+                        {runs?.length ? (
+                          runs
+                        ) : (
+                          <Empty>No agent runs yet.</Empty>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+                {page === "Knowledge" && (
+                  <>
+                    <div className="mk-filter">
                       <input
+                        className="age-field"
                         aria-label="Search documents"
                         placeholder="Search by title, key or content"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                       />
+                      {can("artifact.propose") && (
+                        <button
+                          className="age-button"
+                          data-variant="primary"
+                          onClick={() => show("New document")}
+                        >
+                          <Plus />
+                          New document
+                        </button>
+                      )}
+                    </div>
+                    <div className="mk-list">
                       {docs(
                         desk.docs.filter((d) =>
                           (d.title + " " + d.key + " " + d.body)
@@ -822,27 +1000,37 @@ function TeamWorkspace({
                             .includes(query.toLowerCase()),
                         ),
                       )}
-                    </>
-                  )}
-                  {page === "Reviews" && docs(pending)}
-                  {page === "Activity" && activity(60)}
-                </>
-              )}
-            </section>
-          </>
-        )}
-      </main>
-    </div>
+                    </div>
+                  </>
+                )}
+                {page === "Reviews" && (
+                  <div className="mk-list">{docs(pending)}</div>
+                )}
+                {page === "Activity" && (
+                  <div className="mk-list">{activity(60)}</div>
+                )}
+              </>
+            )}
+          </section>
+        </>
+      )}
+    </main>
   ) : null;
+  function closeDialog() {
+    if (busy) return;
+    setModal("");
+    setError("");
+  }
   return (
     <>
-      <div className="mk-root mk-title">
+      <div className="contents" inert={!!modal}>
         <header className="mk-bar">
           <img src="/age.svg" alt="" />
           <strong>AGE</strong>
           {gameActive ? (
             <button
-              className="age-tab"
+              className="age-button"
+              data-variant="ghost"
               title="Open project overview"
               disabled={!!modal}
               onClick={() => {
@@ -856,7 +1044,11 @@ function TeamWorkspace({
               <ChevronRight />
             </button>
           ) : (
-            <button className="age-tab" onClick={onGame}>
+            <button
+              className="age-button"
+              data-variant="ghost"
+              onClick={onGame}
+            >
               <Folder />
               Back to workspace
             </button>
@@ -864,7 +1056,8 @@ function TeamWorkspace({
           <div className="mk-drag" data-tauri-drag-region="" />
           {gameActive && repository.auto && (
             <button
-              className="age-tab"
+              className="age-button"
+              data-variant="ghost"
               title={repository.auto}
               onClick={() => {
                 go("Overview");
@@ -876,7 +1069,8 @@ function TeamWorkspace({
           )}
           {gameActive && repository.mismatch && (
             <button
-              className="age-tab"
+              className="age-button"
+              data-variant="ghost"
               disabled={!!modal}
               onClick={() => {
                 go("Overview");
@@ -889,7 +1083,8 @@ function TeamWorkspace({
           {gameActive && !repository.mismatch && plan && can("task.create") && (
             <button
               aria-label="Plan to task"
-              className="age-share"
+              className="age-button"
+              data-variant="ghost"
               title={plan.title}
               onClick={() => {
                 go("Tasks");
@@ -903,7 +1098,7 @@ function TeamWorkspace({
             </button>
           )}
           <button
-            className="age-tab"
+            className="age-icon-button"
             aria-label="Developer tools"
             title="Developer tools"
             disabled={!!modal}
@@ -912,300 +1107,317 @@ function TeamWorkspace({
           >
             <Code />
           </button>
-          <button aria-label="Minimize" onClick={() => void win.minimize()}>
+          <button
+            className="age-icon-button"
+            aria-label="Minimize"
+            onClick={() => void win.minimize()}
+          >
             <Minus />
           </button>
           <button
+            className="age-icon-button"
             aria-label="Toggle maximize"
             onClick={() => void win.toggleMaximize()}
           >
             <Square />
           </button>
-          <button aria-label="Close" onClick={() => void win.close()}>
+          <button
+            className="age-icon-button"
+            aria-label="Close"
+            onClick={() => void win.close()}
+          >
             <X />
           </button>
         </header>
-      </div>
-      <WorkspacePanels.Provider
-        value={{
-          navigation,
-          panel,
-          close: develop,
-          revision: repository.revision,
-        }}
-      >
-        <div className="contents" inert={!!modal}>
+        <WorkspacePanels.Provider
+          value={{
+            navigation,
+            panel,
+            close: develop,
+            revision: repository.revision,
+          }}
+        >
           {children}
-        </div>
-      </WorkspacePanels.Provider>
+        </WorkspacePanels.Provider>
+      </div>
       {modal && (
-        <div className="mk-root mk-overlay">
-          <div className="mk-shell">
-            <div className="mk-scrim">
-              <form
-                key={modal}
-                className="mk-dialog"
-                role="dialog"
-                aria-label={modal}
-                onSubmit={submit}
-              >
-                <div className="mk-heading">
-                  <h2>{modal}</h2>
-                  <button
-                    type="button"
-                    aria-label="Cancel"
-                    disabled={busy}
-                    onClick={() => {
-                      setModal("");
-                      setError("");
-                    }}
-                  >
-                    <X />
-                  </button>
+        <Modal
+          key={modal}
+          title={modal}
+          size={
+            modal === "New document" || modal === "Run history" ? "md" : "sm"
+          }
+          fitViewport
+          onClose={closeDialog}
+          hideClose={busy}
+        >
+          <form
+            ref={form}
+            className="mk-form"
+            onSubmit={(event) => {
+              // Hidden fields are excluded from native constraint validation.
+              const missing =
+                event.currentTarget.querySelector<HTMLInputElement>(
+                  'input[data-required][value=""]',
+                );
+              if (missing?.dataset.required) {
+                event.preventDefault();
+                missing.parentElement?.querySelector("button")?.focus();
+                setError(missing.dataset.required);
+                return;
+              }
+              submit(event);
+            }}
+          >
+            {modal === "New project" && (
+              <>
+                <label className="mk-field">
+                  Game title
+                  <input className="age-field" name="name" required />
+                </label>
+                <label className="mk-field">
+                  Creative brief
+                  <textarea className="age-field" name="description" />
+                </label>
+              </>
+            )}
+            {modal === "Join project" && (
+              <label className="mk-field">
+                Invitation token
+                <input className="age-field" required name="token" />
+              </label>
+            )}
+            {modal === "Personal agent" && (
+              <>
+                <label className="mk-field">
+                  Agent handle
+                  <input
+                    className="age-field"
+                    name="handle"
+                    required
+                    pattern="[A-Za-z0-9_\-]+"
+                    maxLength={64}
+                  />
+                </label>
+                <label className="mk-field">
+                  Instructions
+                  <textarea className="age-field" name="instructions" />
+                </label>
+              </>
+            )}
+            {modal === "Invite teammate" &&
+              (token ? (
+                <label className="mk-field">
+                  Single-use invitation
+                  <input
+                    className="age-field"
+                    readOnly
+                    value={token}
+                    onFocus={(e) => e.target.select()}
+                  />
+                </label>
+              ) : (
+                <FormSelect
+                  name="role"
+                  label="Role"
+                  placeholder="Choose a role"
+                  requiredMessage="Choose a role."
+                  options={
+                    desk?.roles.map((r) => ({ value: r.id, label: r.name })) ??
+                    []
+                  }
+                />
+              ))}
+            {(modal === "New task" || modal === "Task details") && (
+              <>
+                {draft && (
+                  <p>
+                    Review this plan before sharing it with {project?.name}.
+                    Remove any private information.
+                  </p>
+                )}
+                <label className="mk-field">
+                  Title
+                  <input
+                    className="age-field"
+                    name="title"
+                    required
+                    defaultValue={task?.title ?? draft?.title}
+                  />
+                </label>
+                <label className="mk-field">
+                  Brief
+                  <textarea
+                    className="age-field"
+                    name="description"
+                    defaultValue={task?.description ?? draft?.description}
+                  />
+                </label>
+                <div className="mk-pair">
+                  <FormSelect
+                    name="status"
+                    label="Status"
+                    defaultValue={task?.status}
+                    options={stages.map((value) => ({
+                      value,
+                      label: label(value),
+                    }))}
+                  />
+                  <FormSelect
+                    name="assignee"
+                    label="Assign to"
+                    defaultValue={
+                      task?.assignee_agent_id
+                        ? "agent:" + task.assignee_agent_id
+                        : task?.assignee_member_id
+                          ? "member:" + task.assignee_member_id
+                          : ""
+                    }
+                    disabled={!can("task.assign")}
+                    options={[
+                      { value: "", label: "Unassigned" },
+                      ...(desk?.members.map((m) => ({
+                        value: "member:" + m.id,
+                        label: m.name,
+                      })) ?? []),
+                      ...(desk?.agents.map((a) => ({
+                        value: "agent:" + a.id,
+                        label: "@" + a.handle,
+                      })) ?? []),
+                    ]}
+                  />
                 </div>
-                {modal === "New project" && (
+              </>
+            )}
+            {modal === "Add dependency" && (
+              <FormSelect
+                name="depends_on_task_id"
+                label="Requires"
+                requiredMessage="Choose a task to depend on."
+                options={
+                  desk?.tasks
+                    .filter((t) => t.id !== task?.id)
+                    .map((t) => ({ value: t.id, label: t.title })) ?? []
+                }
+              />
+            )}
+            {modal === "New document" && (
+              <>
+                <label className="mk-field">
+                  Title
+                  <input className="age-field" required name="title" />
+                </label>
+                <label className="mk-field">
+                  Key
+                  <input
+                    className="age-field"
+                    name="key"
+                    required
+                    placeholder="DES-01"
+                  />
+                </label>
+                <FormSelect
+                  name="artifact_type"
+                  label="Type"
+                  options={[
+                    "note",
+                    "vision",
+                    "character",
+                    "world",
+                    "mechanic",
+                    "level",
+                    "asset_spec",
+                    "gdd_section",
+                    "tdd_section",
+                    "adr",
+                  ].map((value) => ({ value, label: label(value) }))}
+                />
+              </>
+            )}
+            {(modal === "New document" || modal === "Revise document") && (
+              <>
+                <label className="mk-field">
+                  Content
+                  <textarea
+                    className="age-field"
+                    name="content_md"
+                    required
+                    rows={6}
+                    defaultValue={doc?.body}
+                  />
+                </label>
+                <label className="mk-field">
+                  Reason
+                  <input className="age-field" name="rationale" />
+                </label>
+              </>
+            )}
+            {modal === "Run history" && run && (
+              <>
+                <div className="mk-actions">
+                  <strong className="mk-item">{run.title}</strong>
+                  <Status value={run.status} />
+                </div>
+                <p>{run.summary}</p>
+                {run.owner === desk?.member && run.status === "queued" && (
                   <>
-                    <label>
-                      Game title
-                      <input name="name" required autoFocus />
-                    </label>
-                    <label>
-                      Creative brief
-                      <textarea name="description" />
-                    </label>
+                    <p>Run your oldest queued task in a configured terminal.</p>
+                    <pre>target/debug/makria-runner --owner {run.owner}</pre>
                   </>
                 )}
-                {modal === "Join project" && (
-                  <label>
-                    Invitation token
-                    <input required name="token" />
-                  </label>
-                )}
-                {modal === "Personal agent" && (
-                  <>
-                    <label>
-                      Agent handle
-                      <input
-                        name="handle"
-                        required
-                        pattern="[A-Za-z0-9_\-]+"
-                        maxLength={64}
-                      />
+                {run.status === "awaiting_input" &&
+                  run.owner === desk?.member && (
+                    <label className="mk-field">
+                      {run.question}
+                      <input className="age-field" name="answer" required />
                     </label>
-                    <label>
-                      Instructions
-                      <textarea name="instructions" />
-                    </label>
-                  </>
-                )}
-                {modal === "Invite teammate" &&
-                  (token ? (
-                    <label>
-                      Single-use invitation
-                      <input
-                        readOnly
-                        value={token}
-                        onFocus={(e) => e.target.select()}
-                      />
-                    </label>
-                  ) : (
-                    <label>
-                      Role
-                      <select required name="role">
-                        <option value="">Choose a role</option>
-                        {desk?.roles.map((r) => (
-                          <option value={r.id} key={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ))}
-                {(modal === "New task" || modal === "Task details") && (
-                  <>
-                    {draft && (
-                      <p>
-                        Review this plan before sharing it with {project?.name}.
-                        Remove any private information.
-                      </p>
-                    )}
-                    <label>
-                      Title
-                      <input
-                        name="title"
-                        required
-                        defaultValue={task?.title ?? draft?.title}
-                      />
-                    </label>
-                    <label>
-                      Brief
-                      <textarea
-                        name="description"
-                        defaultValue={task?.description ?? draft?.description}
-                      />
-                    </label>
-                    <label>
-                      Status
-                      <select name="status" defaultValue={task?.status}>
-                        {stages.map((s) => (
-                          <option value={s} key={s}>
-                            {label(s)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Assign to
-                      <select
-                        name="assignee"
-                        defaultValue={
-                          task?.assignee_agent_id
-                            ? "agent:" + task.assignee_agent_id
-                            : task?.assignee_member_id
-                              ? "member:" + task.assignee_member_id
-                              : ""
-                        }
-                        disabled={!can("task.assign")}
-                      >
-                        <option value="">Unassigned</option>
-                        {desk?.members.map((m) => (
-                          <option value={"member:" + m.id} key={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                        {desk?.agents.map((a) => (
-                          <option value={"agent:" + a.id} key={a.id}>
-                            @{a.handle}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {task && can("task.create") && (
-                      <button
-                        type="button"
-                        onClick={() => show("Add dependency", task)}
-                      >
-                        Add dependency
-                      </button>
-                    )}
-                  </>
-                )}
-                {modal === "Add dependency" && (
-                  <label>
-                    Requires
-                    <select name="depends_on_task_id" required>
-                      {desk?.tasks
-                        .filter((t) => t.id !== task?.id)
-                        .map((t) => (
-                          <option value={t.id} key={t.id}>
-                            {t.title}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                )}
-                {modal === "New document" && (
-                  <>
-                    <label>
-                      Title
-                      <input required name="title" />
-                    </label>
-                    <label>
-                      Key
-                      <input name="key" required placeholder="DES-01" />
-                    </label>
-                    <label>
-                      Type
-                      <select name="artifact_type">
-                        {[
-                          "note",
-                          "vision",
-                          "character",
-                          "world",
-                          "mechanic",
-                          "level",
-                          "asset_spec",
-                          "gdd_section",
-                          "tdd_section",
-                          "adr",
-                        ].map((k) => (
-                          <option key={k} value={k}>
-                            {label(k)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
-                {(modal === "New document" || modal === "Revise document") && (
-                  <>
-                    <label>
-                      Content
-                      <textarea
-                        name="content_md"
-                        required
-                        rows={6}
-                        defaultValue={doc?.body}
-                      />
-                    </label>
-                    <label>
-                      Reason
-                      <input name="rationale" />
-                    </label>
-                  </>
-                )}
-                {modal === "Run history" && run && (
-                  <>
-                    <strong>{run.title}</strong>
-                    <Status value={run.status} />
-                    <p>{run.summary}</p>
-                    {run.owner === desk?.member && run.status === "queued" && (
-                      <>
-                        <p>
-                          Run your oldest queued task in a configured terminal.
-                        </p>
-                        <pre>
-                          target/debug/makria-runner --owner {run.owner}
-                        </pre>
-                      </>
-                    )}
-                    {run.status === "awaiting_input" &&
-                      run.owner === desk?.member && (
-                        <label>
-                          {run.question}
-                          <input name="answer" required />
-                        </label>
-                      )}
-                    {events.map((e) => (
-                      <div key={e.seq}>
-                        <small>{label(e.event.kind)}</small>
-                        <pre>
-                          {e.event.text || e.event.summary || e.event.name}
-                        </pre>
-                      </div>
-                    ))}
-                  </>
-                )}
-                {errorBox}
-                {!token &&
-                  (modal !== "Run history" ||
-                    (run?.status === "awaiting_input" &&
-                      run.owner === desk?.member)) &&
-                  (modal !== "Task details" || can("task.create")) && (
-                    <button className="mk-primary" disabled={busy}>
-                      {busy
-                        ? "Saving…"
-                        : modal === "Invite teammate"
-                          ? "Create invitation"
-                          : modal === "Join project"
-                            ? "Join"
-                            : "Save"}
-                    </button>
                   )}
-              </form>
-            </div>
-          </div>
-        </div>
+                {events.map((e) => (
+                  <div key={e.seq}>
+                    <small className="age-section-label">
+                      {label(e.event.kind)}
+                    </small>
+                    <pre>{e.event.text || e.event.summary || e.event.name}</pre>
+                  </div>
+                ))}
+              </>
+            )}
+            {errorBox}
+            <footer className="mk-actions mk-end">
+              {modal === "Task details" && task && can("task.create") && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => show("Add dependency", task)}
+                >
+                  Add dependency
+                </button>
+              )}
+              {!token &&
+                (modal !== "Run history" ||
+                  (run?.status === "awaiting_input" &&
+                    run.owner === desk?.member)) &&
+                (modal !== "Task details" || can("task.create")) && (
+                  <button
+                    className="age-button"
+                    data-variant="primary"
+                    data-size="form"
+                    disabled={busy}
+                  >
+                    {busy
+                      ? "Saving…"
+                      : modal === "Invite teammate"
+                        ? "Create invitation"
+                        : modal === "Join project"
+                          ? "Join"
+                          : "Save"}
+                  </button>
+                )}
+            </footer>
+          </form>
+        </Modal>
       )}
     </>
   );

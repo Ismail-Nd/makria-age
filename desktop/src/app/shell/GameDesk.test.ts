@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, useContext } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { WorkspacePanels } from "../../age/WorkspacePanels";
 import { GameDesk } from "./GameDesk";
 import { invoke } from "@tauri-apps/api/core";
@@ -130,10 +130,11 @@ it("shares an edited plan only after confirmation and enforces independent revie
     expect(host.querySelector('[aria-label="Agent draft"]')).toBe(draft);
     expect(draft.value).toBe("Work in progress");
     await click("Plan to task");
-    const title = host.querySelector<HTMLInputElement>('[name="title"]')!;
+    const title = document.querySelector<HTMLInputElement>('[name="title"]')!;
     expect(title.value).toBe("**Forest** & sky");
     expect(
-      host.querySelector<HTMLTextAreaElement>('[name="description"]')!.value,
+      document.querySelector<HTMLTextAreaElement>('[name="description"]')!
+        .value,
     ).toContain("Build a lookout.");
     const shared = () =>
       requests.mock.calls.filter(
@@ -153,4 +154,209 @@ it("shares an edited plan only after confirmation and enforces independent revie
     localStorage.clear();
     vi.unstubAllGlobals();
   }
+});
+
+const task = {
+  id: "first",
+  key: "T-1",
+  title: "Lookout",
+  description: "High ground",
+  status: "in_progress",
+  assignee_member_id: "me",
+  dependencies: [],
+};
+async function openDesk(
+  page: string,
+  permissions = ["project.admin"],
+  tasks = [task],
+) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const requests = vi.mocked(invoke).mockReset();
+  requests.mockImplementation(async (_, args) => {
+    const { path } = args as { path: string };
+    if (path === "projects") return [{ id: "game", name: "Ridge" }];
+    if (path === "projects/game/desk")
+      return {
+        member: "me",
+        permissions,
+        tasks,
+        members: [{ id: "me", name: "Sam", roles: ["Designer"] }],
+        roles: [{ id: "role-1", name: "Designer" }],
+        agents: [{ id: "bot", handle: "builder", owner: "me" }],
+        runs: [],
+        activity: [],
+        docs: [],
+      };
+    if (path === "projects/game/invitations") return { token: "sample" };
+    return {};
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+  await act(async () => root.render(createElement(TestWorkspace)));
+  await clickButton(page);
+  host.querySelector<HTMLInputElement>('[name="alias"]')!.value = "Sam";
+  await clickButton("Enter studio");
+  return requests;
+}
+async function clickButton(name: string) {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
+  );
+  expect(button, name).toBeTruthy();
+  await act(async () => button!.click());
+}
+async function escape() {
+  await act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+    );
+  });
+}
+const dialog = () =>
+  document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+const formValues = () =>
+  Object.fromEntries(new FormData(dialog()!.querySelector("form")!));
+
+it("submits task status and assignee IDs, resetting selections on reopen", async () => {
+  const requests = await openDesk("Tasks");
+  await clickButton("New task");
+  expect(formValues()).toEqual({
+    title: "",
+    description: "",
+    status: "backlog",
+    assignee: "",
+  });
+  dialog()!.querySelector<HTMLInputElement>('[name="title"]')!.value = "Forest";
+  await clickButton("Status: Backlog");
+  await clickButton("In progress");
+  await clickButton("Assign to: Unassigned");
+  await clickButton("@builder");
+  await clickButton("Save");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "projects/game/tasks",
+    method: "POST",
+    body: {
+      title: "Forest",
+      description: "",
+      status: "in_progress",
+      assignee_agent_id: "bot",
+    },
+  });
+  await clickButton("New task");
+  expect(formValues()).toMatchObject({ status: "backlog", assignee: "" });
+});
+
+it("omits a disabled assignee when editing and defaults to the first other dependency", async () => {
+  const requests = await openDesk(
+    "Tasks",
+    ["task.create"],
+    [task, { ...task, id: "second", key: "T-2", title: "Bridge" }],
+  );
+  await clickButton("Task details: T-1 Lookout");
+  expect(
+    dialog()!.querySelector<HTMLButtonElement>('[aria-label="Assign to: Sam"]')!
+      .disabled,
+  ).toBe(true);
+  expect(formValues()).toEqual({
+    title: "Lookout",
+    description: "High ground",
+    status: "in_progress",
+  });
+  await clickButton("Save");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "tasks/first",
+    method: "PATCH",
+    body: {
+      title: "Lookout",
+      description: "High ground",
+      status: "in_progress",
+    },
+  });
+  await clickButton("Task details: T-1 Lookout");
+  await clickButton("Add dependency");
+  expect(formValues()).toEqual({ depends_on_task_id: "second" });
+});
+
+it("requires a role and a valid dependency before sending their IDs", async () => {
+  const requests = await openDesk("Team & agents");
+  await clickButton("Invite teammate");
+  await clickButton("Create invitation");
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Choose a role.",
+  );
+  await clickButton("Role: Choose a role");
+  await clickButton("Designer");
+  await clickButton("Create invitation");
+  expect(requests).toHaveBeenCalledWith("makria_request", {
+    path: "projects/game/invitations",
+    method: "POST",
+    body: { role_ids: ["role-1"] },
+  });
+  await escape();
+  await clickButton("Tasks");
+  await clickButton("Task details: T-1 Lookout");
+  await clickButton("Add dependency");
+  await clickButton("Save");
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Choose a task to depend on.",
+  );
+  expect(requests).not.toHaveBeenCalledWith(
+    "makria_request",
+    expect.objectContaining({ path: "tasks/first/dependencies" }),
+  );
+});
+
+it("gives Escape to the menu, then the dialog, then the panel", async () => {
+  await openDesk("Knowledge");
+  await clickButton("New document");
+  expect(document.activeElement).toBe(
+    dialog()!.querySelector('[name="title"]'),
+  );
+  expect(document.querySelector(".mk-panel")?.closest("[inert]")).toBeTruthy();
+  expect(formValues().artifact_type).toBe("note");
+  await clickButton("Type: Note");
+  expect(document.querySelector("[data-dialog-popover]")).toBeTruthy();
+  await escape();
+  expect(document.querySelector("[data-dialog-popover]")).toBeNull();
+  expect(dialog()).toBeTruthy();
+  await escape();
+  expect(dialog()).toBeNull();
+  expect(document.querySelector(".mk-panel")).toBeTruthy();
+  await escape();
+  expect(document.querySelector(".mk-panel")).toBeNull();
+});
+
+it("keeps busy dialogs open and reports a failed save inside the dialog", async () => {
+  const requests = await openDesk("Tasks");
+  await clickButton("New task");
+  dialog()!.querySelector<HTMLInputElement>('[name="title"]')!.value = "Forest";
+  let fail!: (message: string) => void;
+  requests.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await clickButton("Save");
+  expect(dialog()!.querySelector('[aria-label="Close"]')).toBeNull();
+  await escape();
+  await act(async () => {
+    document
+      .querySelector(".dialog-scrim")!
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
+  expect(dialog()?.textContent).toContain("Saving…");
+  await act(async () => fail("Could not save"));
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Could not save",
+  );
+  await escape();
+  expect(dialog()).toBeNull();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector(".mk-panel")).toBeTruthy();
 });

@@ -112,21 +112,39 @@ export function useGameSync(
   const controls = scope && (
     <div className="mk-sync">
       <div className="mk-actions">
-        <button disabled={disabled} onClick={() => void run("receive")}>
+        <button
+          className="age-button"
+          disabled={disabled}
+          onClick={() => void run("receive")}
+        >
           Get updates
         </button>
-        <button disabled={disabled} onClick={() => void run("publish")}>
+        <button
+          className="age-button"
+          disabled={disabled}
+          onClick={() => void run("publish")}
+        >
           Push commits
         </button>
         {automatic ? (
-          <button onClick={() => setAutomatic("")}>Stop auto-sync</button>
+          <button className="age-button" onClick={() => setAutomatic("")}>
+            Stop auto-sync
+          </button>
         ) : (
-          <button disabled={disabled} onClick={() => void run("auto")}>
+          <button
+            className="age-button"
+            disabled={disabled}
+            onClick={() => void run("auto")}
+          >
             Enable auto-sync
           </button>
         )}
       </div>
-      {automatic && <small>Auto-sync · {automatic} · every minute</small>}
+      {automatic && (
+        <small className="age-section-label">
+          Auto-sync · {automatic} · every minute
+        </small>
+      )}
       {(running || status || blocked) && (
         <p role="status" className={failed ? "mk-error" : undefined}>
           {running
