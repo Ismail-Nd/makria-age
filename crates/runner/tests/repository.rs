@@ -306,6 +306,18 @@ impl Fixture {
     async fn run(&self) -> Output {
         finish(self.runner().spawn().unwrap()).await
     }
+    /// A claim comes back empty while another request holds the project lock, so try again.
+    async fn start_run(&self, run: &str) -> std::process::Child {
+        loop {
+            let mut child = self.runner().spawn().unwrap();
+            while child.try_wait().unwrap().is_none() {
+                if self.status(run).await["status"] == "running" {
+                    return child;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
     async fn status(&self, run: &str) -> Value {
         self.alice.get(&format!("/runs/{run}")).await
     }
@@ -414,7 +426,7 @@ async fn two_tasks_run_side_by_side_and_leave_the_checkout_alone() {
             &world,
             "echo 'waves = 1 # calm' > scenes/world/sea.tscn
              echo calm > scenes/world/new.tscn
-             sleep 3",
+             sleep 5",
         )
         .await;
     let second = f
@@ -422,10 +434,10 @@ async fn two_tasks_run_side_by_side_and_leave_the_checkout_alone() {
             &tides,
             "echo '# calm' >> scripts/tide.gd
              mv scripts/old.gd scripts/renamed.gd
-             sleep 3",
+             sleep 5",
         )
         .await;
-    let (a, b) = (f.runner().spawn().unwrap(), f.runner().spawn().unwrap());
+    let (a, b) = (f.start_run(&first).await, f.start_run(&second).await);
     f.wait_for(&f.worktree(&first).join("scenes/world/new.tscn"))
         .await;
     f.wait_for(&f.worktree(&second).join("scripts/renamed.gd"))
