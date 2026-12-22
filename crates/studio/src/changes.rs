@@ -60,7 +60,10 @@ pub async fn submit(
     .bind(r)
     .fetch_one(&mut *p.tx)
     .await?;
-    if status != RunStatus::Running || repo.as_ref() != Some(&b.repo) {
+    // A harness may stop waiting for an answer and finish without it.
+    if !matches!(status, RunStatus::Running | RunStatus::AwaitingInput)
+        || repo.as_ref() != Some(&b.repo)
+    {
         return Err(CONFLICT);
     }
     sqlx::query(
@@ -164,7 +167,10 @@ async fn decide(
     let row = sqlx::query(
         "SELECT c.status,c.head_commit,c.repo,g.owner_member_id,r.status run_status,t.title,pr.game_repo,
              EXISTS(SELECT FROM run_changes n JOIN agent_runs nr ON nr.id=n.run_id
-             WHERE n.project_id=$1 AND nr.task_id=r.task_id AND n.created_at>c.created_at) superseded
+             WHERE n.project_id=$1 AND nr.task_id=r.task_id AND n.created_at>c.created_at) superseded,
+             EXISTS(SELECT FROM run_sources s JOIN artifacts a ON a.id=s.ref_id JOIN artifact_versions v
+             ON v.id=a.current_approved_version_id WHERE s.run_id=r.id AND s.how='given' AND
+             s.kind='document' AND v.version<>s.version) outdated
              FROM run_changes c JOIN agent_runs r ON r.id=c.run_id JOIN agents g ON g.id=r.agent_id
              JOIN tasks t ON t.id=r.task_id JOIN projects pr ON pr.id=c.project_id
              WHERE c.project_id=$1 AND c.run_id=$2",
@@ -200,6 +206,10 @@ async fn decide(
             || row.get::<Option<&str>, _>("game_repo") != Some(row.get("repo"))
         {
             return Err(Error(StatusCode::CONFLICT, "stale_review"));
+        }
+        // The work followed a document that has been replaced since. It needs a new run.
+        if row.get::<bool, _>("outdated") {
+            return Err(Error(StatusCode::CONFLICT, "stale_document"));
         }
     }
     sqlx::query(

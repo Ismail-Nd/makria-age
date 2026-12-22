@@ -65,9 +65,13 @@ Human routes below are relative to `/api/v1`. Use the session cookie and send `X
 | GET, POST | `/artifacts/{id}/versions` | Supply `content_md`, optional `rationale`, `base_version`, `status` (draft or proposed) |
 | GET | `/artifacts/{id}/versions/{number}` | POST to its `/propose`, `/approve` or `/reject` action |
 | GET | `/projects/{p}/events?cursor=0&limit=50`, `/projects/{p}/stream` | Ascending `events` with `next_cursor`. SSE accepts `Last-Event-ID` or `?cursor=` |
-| GET, POST | `/projects/{p}/agents` | Supply `handle`, optional `instructions`, `role_id`, `tools`, `artifact_types_writable`, `harness_preference`, `limits`. Admin-only `writable_paths` enables the configured game repo |
-| GET, PATCH | `/agents/{id}` | Owner edits with `expected_version` and any of `instructions`, `tools`, `harness_preference`, `artifact_types_writable`, `limits`, `status`. Administrators can read |
+| GET, POST | `/projects/{p}/agents` | Supply `handle`, optional `instructions`, `role_id`, `tools`, `artifact_types_writable`, `harness_preference`, `limits`, `subscriptions` (`task.ready`, `document.changed`). Admin-only `writable_paths` enables the configured game repo |
+| GET, PATCH | `/agents/{id}` | Owner edits with `expected_version` and any of `instructions`, `tools`, `harness_preference`, `artifact_types_writable`, `limits`, `subscriptions`, `status`. Administrators can read |
 | POST, DELETE | `/tasks/{id}/documents` | POST `{"artifact_id":"…"}` or DELETE with `/{artifact_id}` appended |
+| GET, POST | `/tasks/{id}/comments` | The task's thread. POST `{"body":"…"}` |
+| PATCH | `/tasks/{id}/discussion` | `{"closed":true}` stops agents from writing there |
+| POST | `/dependency-requests/{id}/accept`, `/dependency-requests/{id}/decline` | The asked agent's owner accepts, with optional `task_id`. The asking agent's owner and administrators can also decline, with `reason` |
+| POST | `/notices/{id}/dismiss` | Hide a notice about a changed document |
 | POST | `/tasks/{id}/runs`, `/runs/{id}/retry` | Owner queues the assigned agent, or repeats a failed or cancelled run |
 | GET | `/runs/{id}/context` | What the agent was given, opened, found and refused |
 | POST, DELETE | `/projects/{p}/runner-key` | Create or remove your own runner key. The key is returned once |

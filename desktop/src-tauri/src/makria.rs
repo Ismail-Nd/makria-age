@@ -38,8 +38,9 @@ fn allowed(method: &str, path: &str) -> bool {
                 ["projects", _, "desk"]
                     | ["runs", _, "events" | "context" | "change"]
                     | ["agents", _]
+                    | ["tasks", _, "comments"]
             )
-            | ("DELETE", ["tasks", _, "documents", _])
+            | ("DELETE", ["tasks", _, "documents" | "dependencies", _])
             | (
                 "POST",
                 [
@@ -47,7 +48,13 @@ fn allowed(method: &str, path: &str) -> bool {
                     _,
                     "tasks" | "agents" | "invitations" | "artifacts" | "runner-key"
                 ] | ["invitations", _, "accept"]
-                    | ["tasks", _, "runs" | "dependencies" | "documents"]
+                    | [
+                        "tasks",
+                        _,
+                        "runs" | "dependencies" | "documents" | "comments"
+                    ]
+                    | ["dependency-requests", _, "accept" | "decline"]
+                    | ["notices", _, "dismiss"]
                     | ["runs", _, "answer" | "retry" | "cancel"]
                     | ["runs", _, "change", "approve" | "reject"]
                     | ["artifacts", _, "versions"]
@@ -56,6 +63,7 @@ fn allowed(method: &str, path: &str) -> bool {
             | (
                 "PATCH",
                 ["tasks" | "agents", _]
+                    | ["tasks", _, "discussion"]
                     | ["projects", _, "repository"]
                     | ["projects", _, "members", _]
             )
@@ -326,6 +334,14 @@ pub(crate) fn request(method: String, path: String, body: Value) -> Result<Value
             return Err(match body["error"]["code"].as_str() {
                 Some("task_already_running") => "This task already has a run in progress.",
                 Some("task_closed") => "This task is closed. Reopen it to run it again.",
+                Some("task_blocked") => "This task waits for other tasks to be done.",
+                Some("stale_version") => {
+                    "A newer version was approved meanwhile. Revise the approved version."
+                }
+                Some("stale_document") => {
+                    "A document this change is based on has a newer approved version. Run the task again."
+                }
+                Some("dependency_cycle") => "These tasks would wait for each other.",
                 Some("attempt_limit") => "This run was retried the maximum number of times.",
                 _ => "This change conflicts with project data. Refresh and try again.",
             }
@@ -369,6 +385,9 @@ mod tests {
         assert!(allowed("POST", "runs/abc/change/approve"));
         assert!(allowed("POST", "runs/abc/cancel"));
         assert!(!allowed("POST", "runs/abc/change"));
+        assert!(allowed("POST", "dependency-requests/abc/accept"));
+        assert!(allowed("GET", "tasks/abc/comments"));
+        assert!(allowed("PATCH", "tasks/abc/discussion"));
         for path in [
             "../agent/v1/runs/claim",
             "projects/../desk",
@@ -384,6 +403,7 @@ mod tests {
         assert!(allowed("GET", "runs/abc/context") && allowed("POST", "runs/abc/retry"));
         assert!(allowed("POST", "projects/abc/runner-key"));
         assert!(allowed("DELETE", "tasks/abc/documents/def"));
+        assert!(allowed("DELETE", "tasks/abc/dependencies/def"));
         assert!(!allowed("DELETE", "tasks/abc") && !allowed("DELETE", "agents/abc"));
     }
 }

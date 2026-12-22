@@ -110,3 +110,7 @@ Added sandboxed repository runs with approved paths, local checks and independen
 ## 2026-12-22 — D1 personal agents
 
 Added agent settings, task documents, a record of what each run received, retries, runner keys and a Claude Code path for knowledge tasks. Two owners ran separate tasks at the same time through stand-ins for Codex and Claude Code. No signed-in model was used. See [D1 evidence](validation/D1.md).
+
+## 2026-12-22 — D2 coordination
+
+Added dependency requests, blocked tasks, event subscriptions, version checks, task discussions and answers to agent questions. One agent's request was accepted, delivered and picked up by the waiting agent with stand-ins for Codex and Claude Code. No signed-in model was used. See [D2 evidence](validation/D2.md).

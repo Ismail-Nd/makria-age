@@ -13,6 +13,13 @@ import {
   type AgentConfig,
   type RunContext,
 } from "../../age/PersonalAgent";
+import {
+  Discussion,
+  Inbox,
+  type DependencyRequest,
+  type Notice,
+  type Remark,
+} from "../../age/Coordination";
 import { RunChanges, type RunChange } from "../../age/RunChanges";
 import { authoredBrief, latestBrief, type Brief } from "../../age/plan";
 import type { Block } from "../../features/sessions/model/session";
@@ -61,6 +68,9 @@ type Task = {
   assignee_member_id: string | null;
   dependencies: string[];
   documents: string[];
+  blocked?: boolean;
+  needs_person?: boolean;
+  discussion_closed?: boolean;
 };
 type Doc = {
   id: string;
@@ -97,6 +107,8 @@ type Desk = {
   docs: Doc[];
   runs: Run[];
   changes?: RunChange[];
+  requests?: DependencyRequest[];
+  notices?: Notice[];
   activity: {
     id: number;
     kind: string;
@@ -279,6 +291,8 @@ function TeamWorkspace({
     [events, setEvents] = useState<RecordItem[]>([]),
     [context, setContext] = useState<RunContext>();
   const [agent, setAgent] = useState<AgentConfig>();
+  const [request, setRequest] = useState<DependencyRequest>(),
+    [remarks, setRemarks] = useState<Remark[]>([]);
   const [lastSync, setLastSync] = useState<Date>();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -303,6 +317,7 @@ function TeamWorkspace({
     return (
       agent?.status === "active" &&
       task?.assignee_agent_id === agent.id &&
+      !task.blocked &&
       !["done", "cancelled"].includes(task.status)
     );
   };
@@ -349,6 +364,8 @@ function TeamWorkspace({
     setEvents([]);
     setContext(undefined);
     setAgent(undefined);
+    setRequest(undefined);
+    setRemarks([]);
     setQuery("");
     setLastSync(undefined);
   }
@@ -535,9 +552,30 @@ function TeamWorkspace({
         base_version: doc.version,
       });
     if (modal === "Run history" && run)
-      return void mutate("runs/" + run.id + "/answer", values);
+      return void mutate("runs/" + run.id + "/answer", {
+        ...values,
+        question: run.question,
+      });
     if (modal === "Add dependency" && task)
       return void mutate("tasks/" + task.id + "/dependencies", values);
+    if (modal === "Accept request" && request)
+      return void mutate("dependency-requests/" + request.id + "/accept", {
+        ...(values.task_id && { task_id: values.task_id }),
+      });
+    if (modal === "Decline request" && request)
+      return void mutate(
+        "dependency-requests/" + request.id + "/decline",
+        values,
+      );
+    if (modal === "Discussion" && task) {
+      const written = e.currentTarget;
+      return void perform(async () => {
+        await api("tasks/" + task.id + "/comments", values);
+        written.reset();
+        setRemarks(await api<Remark[]>("tasks/" + task.id + "/comments"));
+        if (project) await load(project);
+      });
+    }
     const { assignee, ...data } = values;
     const [kind, id] = (assignee || "").split(":");
     const assignment = id
@@ -576,6 +614,12 @@ function TeamWorkspace({
       show("Agent settings");
     });
   }
+  function discuss(t: Task) {
+    void perform(async () => {
+      setRemarks(await api<Remark[]>("tasks/" + t.id + "/comments"));
+      show("Discussion", t);
+    });
+  }
   const tasks = (rows: Task[]) =>
     rows.length ? (
       rows.map((t) => (
@@ -593,6 +637,10 @@ function TeamWorkspace({
                     .join(", ")}
                 </>
               )}
+              {t.blocked && " · Blocked"}
+              {desk?.requests
+                ?.filter((r) => r.task === t.id)
+                .map((r) => ` · Waiting for @${r.to} to accept “${r.title}”`)}
             </span>
           </div>
           <Status value={t.status} />
@@ -608,6 +656,7 @@ function TeamWorkspace({
                 className="age-button mk-queue"
                 disabled={
                   busy ||
+                  t.blocked ||
                   desk.runs.some(
                     (r) =>
                       r.task === t.id &&
@@ -997,6 +1046,30 @@ function TeamWorkspace({
                         </button>
                       ))}
                     </div>
+                    <Inbox
+                      requests={
+                        desk.requests?.filter((r) => r.owner === desk.member) ??
+                        []
+                      }
+                      questions={desk.runs.filter(
+                        (r) =>
+                          r.owner === desk.member &&
+                          r.status === "awaiting_input",
+                      )}
+                      notices={desk.notices ?? []}
+                      tasks={desk.tasks}
+                      busy={busy}
+                      canAccept={!!can("task.create")}
+                      onAnswer={history}
+                      onDiscuss={discuss}
+                      onDecide={(r, accept) => {
+                        show(accept ? "Accept request" : "Decline request");
+                        setRequest(r);
+                      }}
+                      onDismiss={(n) =>
+                        void mutate("notices/" + n.id + "/dismiss", {})
+                      }
+                    />
                     <div className="mk-grid">
                       <div className="mk-stack">
                         <h2 className="age-section-label">Active tasks</h2>
@@ -1350,7 +1423,9 @@ function TeamWorkspace({
           key={modal}
           title={modal}
           size={
-            modal === "New document" || modal === "Run history" ? "md" : "sm"
+            ["New document", "Run history", "Discussion"].includes(modal)
+              ? "md"
+              : "sm"
           }
           fitViewport
           onClose={closeDialog}
@@ -1440,6 +1515,62 @@ function TeamWorkspace({
                   new key replaces your previous one.
                 </p>
               ))}
+            {modal === "Accept request" && request && (
+              <>
+                <strong>{request.title}</strong>
+                <p>{request.needs}</p>
+                <FormSelect
+                  name="task_id"
+                  label="Provided by"
+                  options={[
+                    { value: "", label: `A new task for @${request.to}` },
+                    ...(desk?.tasks
+                      .filter(
+                        (t) =>
+                          t.id !== request.task && t.status !== "cancelled",
+                      )
+                      .map((t) => ({
+                        value: t.id,
+                        label: t.key + " " + t.title,
+                      })) ?? []),
+                  ]}
+                />
+              </>
+            )}
+            {modal === "Decline request" && request && (
+              <>
+                <strong>{request.title}</strong>
+                <label className="mk-field">
+                  Reason, shown in the task’s discussion
+                  <textarea
+                    className="age-field"
+                    name="reason"
+                    maxLength={2000}
+                    required
+                  />
+                </label>
+              </>
+            )}
+            {modal === "Discussion" && task && (
+              <>
+                <strong>{task.key + " " + task.title}</strong>
+                <Discussion remarks={remarks} />
+                {task.discussion_closed && (
+                  <p>Agents cannot write here until you reopen this.</p>
+                )}
+                {can("task.create") && (
+                  <label className="mk-field">
+                    Comment
+                    <textarea
+                      className="age-field"
+                      name="body"
+                      maxLength={2000}
+                      required
+                    />
+                  </label>
+                )}
+              </>
+            )}
             {modal === "Add document" && (
               <FormSelect
                 name="artifact_id"
@@ -1593,6 +1724,72 @@ function TeamWorkspace({
                     </div>
                   </div>
                 )}
+                {task && !!task.dependencies.length && (
+                  <div className="mk-field">
+                    <span>Waits for</span>
+                    <div className="mk-list">
+                      {task.dependencies.map((d) => {
+                        const other = desk?.tasks.find((x) => x.id === d);
+                        const title = other ? other.key + " " + other.title : d;
+                        return (
+                          <div className="mk-row" key={d}>
+                            <span className="mk-item">{title}</span>
+                            {other && <Status value={other.status} />}
+                            {can("task.create") && (
+                              <button
+                                className="age-button"
+                                data-variant="ghost"
+                                type="button"
+                                aria-label={"Remove " + title}
+                                disabled={busy}
+                                onClick={() =>
+                                  void mutate(
+                                    "tasks/" + task.id + "/dependencies/" + d,
+                                    {},
+                                    "DELETE",
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {desk?.requests
+                  ?.filter(
+                    (r) =>
+                      r.task === task?.id &&
+                      r.owner !== desk.member &&
+                      (r.asker === desk.member || can("project.admin")),
+                  )
+                  .map((r) => (
+                    <div className="mk-row" key={r.id}>
+                      <span className="mk-item">
+                        {`Asked @${r.to} for “${r.title}”`}
+                      </span>
+                      <button
+                        className="age-button"
+                        data-variant="ghost"
+                        type="button"
+                        aria-label={"Withdraw " + r.title}
+                        disabled={busy}
+                        onClick={() =>
+                          void mutate(
+                            "dependency-requests/" + r.id + "/decline",
+                            {
+                              reason: "Withdrawn",
+                            },
+                          )
+                        }
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+                  ))}
               </>
             )}
             {modal === "Add dependency" && (
@@ -1691,6 +1888,39 @@ function TeamWorkspace({
             )}
             {errorBox}
             <footer className="mk-actions mk-end">
+              {modal === "Task details" && task && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => discuss(task)}
+                >
+                  Discussion
+                </button>
+              )}
+              {modal === "Discussion" && task && can("task.create") && (
+                <button
+                  className="age-button"
+                  data-size="form"
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    // Stays open, so a comment that is being written is not lost.
+                    void perform(async () => {
+                      const closed = !task.discussion_closed;
+                      const path = "tasks/" + task.id + "/discussion";
+                      await api(path, { closed }, "PATCH");
+                      setTask({ ...task, discussion_closed: closed });
+                      if (project) await load(project);
+                    })
+                  }
+                >
+                  {task.discussion_closed
+                    ? "Reopen for agents"
+                    : "Close for agents"}
+                </button>
+              )}
               {modal === "Run history" &&
                 run &&
                 ["failed", "cancelled"].includes(run.status) &&
@@ -1751,7 +1981,8 @@ function TeamWorkspace({
                 (modal !== "Run history" ||
                   (run?.status === "awaiting_input" &&
                     run.owner === desk?.member)) &&
-                (modal !== "Task details" || can("task.create")) && (
+                (!["Task details", "Discussion"].includes(modal) ||
+                  can("task.create")) && (
                   <button
                     className="age-button"
                     data-variant="primary"
@@ -1766,7 +1997,11 @@ function TeamWorkspace({
                           ? "Create invitation"
                           : modal === "Join project"
                             ? "Join"
-                            : "Save"}
+                            : ({
+                                Discussion: "Send",
+                                "Accept request": "Accept",
+                                "Decline request": "Decline",
+                              }[modal] ?? "Save")}
                   </button>
                 )}
             </footer>

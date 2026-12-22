@@ -28,12 +28,13 @@ pub fn human_routes() -> Router<App> {
         .route("/runs/{r}/cancel", post(cancel))
 }
 
-pub const TOOLS: [&str; 5] = [
+pub const TOOLS: [&str; 6] = [
     "search_knowledge",
     "read_artifact",
     "propose_artifact_version",
     "post_message",
     "ask_owner",
+    "request_dependency",
 ];
 #[derive(Deserialize)]
 struct Agent {
@@ -47,6 +48,8 @@ struct Agent {
     harness_preference: Option<Vec<HarnessKind>>,
     #[serde(default)]
     limits: RunLimits,
+    #[serde(default)]
+    subscriptions: Vec<String>,
     #[serde(default)]
     writable_paths: Vec<String>,
 }
@@ -81,7 +84,13 @@ async fn create(
     let preference = b
         .harness_preference
         .unwrap_or_else(|| vec![HarnessKind::Codex, HarnessKind::ClaudeCode]);
-    agents::check(&b.instructions, &tools, &preference, &b.limits)?;
+    agents::check(
+        &b.instructions,
+        &tools,
+        &preference,
+        &b.limits,
+        &b.subscriptions,
+    )?;
     let role: Uuid = sqlx::query_scalar(
         "SELECT role_id FROM member_roles WHERE project_id=$1 AND member_id=$2
         AND ($3::uuid IS NULL OR role_id=$3) ORDER BY role_id LIMIT 1",
@@ -104,10 +113,10 @@ async fn create(
     .await?;
     let config:Uuid=sqlx::query_scalar(
             "INSERT INTO
-             agent_config_versions(project_id,agent_id,version,instructions,model,tools,scopes,budgets,created_by)
-             VALUES($1,$2,1,$3,$4,$5,$6,$7,$8) RETURNING id",
+             agent_config_versions(project_id,agent_id,version,instructions,model,tools,scopes,budgets,created_by,subscriptions)
+             VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
         ).bind(id).bind(g).bind(b.instructions).bind(json!(preference)).bind(tools)
-        .bind(json!({"types":b.artifact_types_writable,"paths":b.writable_paths})).bind(json!(b.limits)).bind(p.member).fetch_one(&mut *p.tx).await?;
+        .bind(json!({"types":b.artifact_types_writable,"paths":b.writable_paths})).bind(json!(b.limits)).bind(p.member).bind(json!(b.subscriptions)).fetch_one(&mut *p.tx).await?;
     let v = sqlx::query_scalar(
         "UPDATE agents SET current_config_version_id=$3 WHERE project_id=$1 AND id=$2 RETURNING
              to_jsonb(agents)",
@@ -139,6 +148,7 @@ async fn queue(State(a): State<App>, h: Human, Path(t): Path<Uuid>) -> ResultApi
     p.require(perm::AGENT_RUN_OWN)?;
     agents::unfinished(&mut p, t).await?;
     agents::idle(&mut p, t).await?;
+    coordination::unblocked(&mut p, t).await?;
     let (id, g): (Uuid, Uuid) = sqlx::query_as(
         "INSERT INTO
              agent_runs(project_id,agent_id,task_id,triggered_by_member_id,config_version_id)
@@ -195,6 +205,8 @@ async fn records(State(a): State<App>, h: Human, Path(r): Path<Uuid>) -> ResultA
 #[derive(Deserialize)]
 struct Answer {
     answer: String,
+    /// The question this answers. An agent may have asked another one meanwhile.
+    question: Option<String>,
 }
 
 async fn answer(
@@ -209,12 +221,13 @@ async fn answer(
         "UPDATE agent_runs r SET answer=$4,status='running',updated_at=now() FROM agents a
              WHERE r.project_id=$1 AND r.id=$2 AND r.status='awaiting_input' AND r.agent_id=a.id AND
              a.owner_member_id=$3
-             AND lease_expires_at>now() RETURNING r.id",
+             AND lease_expires_at>now() AND ($5::text IS NULL OR r.question=$5) RETURNING r.id",
     )
     .bind(p.id)
     .bind(r)
     .bind(p.member)
     .bind(b.answer)
+    .bind(b.question)
     .fetch_one(&mut *p.tx)
     .await?;
     p.emit("agent.run.answered", "run", r, json!({})).await?;
@@ -300,8 +313,8 @@ async fn claim(
 
 async fn take(a: &App, owner: Option<Uuid>) -> ResultApi<Response> {
     let mut tx = a.db.begin().await?;
-    // Skipping a busy project would tell a member that their queued task does not exist.
-    let skip = if owner.is_some() { "" } else { "SKIP LOCKED" };
+    // Wait for a busy project. Skipping it would report an empty queue.
+    let blocked = coordination::BLOCKED;
     let row=sqlx::query(&format!(
             "SELECT
              r.id,r.project_id,r.agent_id,r.task_id,a.handle,m.user_id,c.model,c.tools,c.budgets,c.instructions,c.scopes,
@@ -310,12 +323,12 @@ async fn take(a: &App, owner: Option<Uuid>) -> ResultApi<Response> {
              JOIN project_members m ON m.id=a.owner_member_id JOIN roles role ON role.id=a.role_id
              JOIN agent_config_versions c ON c.id=r.config_version_id JOIN tasks t ON t.id=r.task_id
              WHERE r.status='queued' AND m.status='active' AND a.status='active'
-             AND ($1::uuid IS NULL OR m.id=$1)
+             AND ($1::uuid IS NULL OR m.id=$1) AND NOT {blocked}
              AND EXISTS (SELECT FROM member_roles mr JOIN roles rr ON rr.id=mr.role_id
              WHERE mr.member_id=m.id AND rr.permissions && ARRAY[$2,$3]::text[])
              AND NOT EXISTS(SELECT FROM agent_runs busy WHERE busy.agent_id=a.id AND busy.status IN
              ('running','awaiting_input'))
-             ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p {skip}",
+             ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p",
         )).bind(owner).bind(perm::AGENT_RUN_OWN).bind(perm::PROJECT_ADMIN).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -327,12 +340,13 @@ async fn take(a: &App, owner: Option<Uuid>) -> ResultApi<Response> {
     let limits: RunLimits = decode(row.get("budgets"))?;
     let token = auth::token();
     // Recheck after obtaining the project lock in case another claim just committed.
-    let claimed = sqlx::query(
-        "UPDATE agent_runs SET status='running',token_hash=$2,started_at=now(),updated_at=now(),
+    let claimed = sqlx::query(&format!(
+        "UPDATE agent_runs r SET status='running',token_hash=$2,started_at=now(),updated_at=now(),
              lease_expires_at=now()+make_interval(mins=>$3) WHERE id=$1 AND status='queued'
              AND NOT EXISTS(SELECT FROM agent_runs WHERE agent_id=$4 AND status IN
-             ('running','awaiting_input'))",
-    )
+             ('running','awaiting_input'))
+             AND EXISTS(SELECT FROM tasks t WHERE t.id=r.task_id AND NOT {blocked})"
+    ))
     .bind(r)
     .bind(auth::hash(&token))
     .bind(limits.max_wall_minutes as i32)
@@ -584,10 +598,20 @@ async fn complete(
     .bind(p.id)
     .bind(r)
     .bind(wire(next))
-    .bind(b.summary)
-    .bind(b.failure_reason)
+    .bind(b.summary.map(|s| s.replace('\0', "")))
+    .bind(b.failure_reason.map(|s| s.replace('\0', "")))
     .execute(&mut *p.tx)
     .await?;
+    if next == RunStatus::Submitted {
+        // A failed run leaves its messages for the next one.
+        sqlx::query(
+            "UPDATE agent_messages m SET read_at=now() FROM run_sources s WHERE s.run_id=$1 AND
+             s.kind='message' AND m.id=s.ref_id AND m.read_at IS NULL",
+        )
+        .bind(r)
+        .execute(&mut *p.tx)
+        .await?;
+    }
     let v = json!({"status":next});
     p.emit(event, "run", r, v.clone()).await?;
     p.finish(v).await
@@ -623,7 +647,7 @@ async fn call(a: &App, headers: &HeaderMap, r: Uuid, name: &str, b: Value) -> Re
     let retry =
         if matches!(
             name,
-            "propose_artifact_version" | "post_message" | "ask_owner"
+            "propose_artifact_version" | "post_message" | "ask_owner" | "request_dependency"
         ) && let Some(header) = headers.get("idempotency-key")
         {
             let key = header.to_str().map_err(|_| INVALID)?;
@@ -678,6 +702,9 @@ async fn call(a: &App, headers: &HeaderMap, r: Uuid, name: &str, b: Value) -> Re
         }
         "propose_artifact_version" => propose(&mut run, decode(b)?).await?,
         "post_message" => message(&mut run, decode(b)?).await?,
+        "request_dependency" => {
+            coordination::request(&mut run.p, run.agent, r, run.task, decode(b)?).await?
+        }
         "ask_owner" => {
             let q: AskOwner = decode(b)?;
             nonempty(&q.question)?;
@@ -719,6 +746,8 @@ async fn propose(run: &mut Active, b: ProposeArtifactVersion) -> ResultApi<Value
     p.require(perm::ARTIFACT_PROPOSE)?;
     let (id, kind) = match (b.artifact_id, b.new_artifact) {
         (Some(id), None) => {
+            knowledge::current(p, id, b.base_version).await?;
+            seen(p, run.agent, id, b.base_version).await?;
             let kind: String =
                 sqlx::query_scalar("SELECT type FROM artifacts WHERE project_id=$1 AND id=$2")
                     .bind(p.id)
@@ -754,6 +783,27 @@ async fn propose(run: &mut Active, b: ProposeArtifactVersion) -> ResultApi<Value
     ))
 }
 
+/// An edit replaces the whole text, so the agent must have had the version it names.
+async fn seen(p: &mut Project, agent: Uuid, id: Uuid, base: Option<i32>) -> ResultApi<()> {
+    let seen: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM artifacts WHERE project_id=$1 AND id=$3)
+             OR EXISTS(SELECT FROM run_sources s JOIN agent_runs r ON r.id=s.run_id WHERE r.project_id=$1
+                 AND r.agent_id=$2 AND s.kind='document' AND s.ref_id=$3 AND s.version=$4)
+             OR EXISTS(SELECT FROM artifact_versions WHERE artifact_id=$3 AND version=$4 AND author_agent_id=$2)",
+    )
+    .bind(p.id)
+    .bind(agent)
+    .bind(id)
+    .bind(base)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if seen {
+        Ok(())
+    } else {
+        Err(Error(StatusCode::CONFLICT, "read_this_version_first"))
+    }
+}
+
 async fn message(run: &mut Active, b: AgentMessage) -> ResultApi<Value> {
     b.validate().map_err(|_| INVALID)?;
     let p = &mut run.p;
@@ -777,6 +827,7 @@ async fn message(run: &mut Active, b: AgentMessage) -> ResultApi<Value> {
     if hop > MESSAGE_MAX_HOPS {
         return Err(Error(StatusCode::CONFLICT, "message_hop_limit"));
     }
+    coordination::supervised(p, root).await?;
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM agent_messages WHERE project_id=$1 AND from_agent_id=$2 AND
              created_at>now()-interval '1 hour'",
@@ -811,8 +862,8 @@ async fn message(run: &mut Active, b: AgentMessage) -> ResultApi<Value> {
     }
     let id:Uuid=sqlx::query_scalar(
             "INSERT INTO
-             agent_messages(project_id,from_agent_id,to_agent_id,type,refs,body,in_reply_to,chain_root_task_id,hop)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+             agent_messages(project_id,from_agent_id,to_agent_id,type,refs,body,in_reply_to,chain_root_task_id,hop,created_at)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()) RETURNING id",
         ).bind(p.id).bind(run.agent).bind(to).bind(wire(b.message_type))
         .bind(json!(b.refs)).bind(&b.body).bind(b.in_reply_to).bind(root).bind(hop).fetch_one(&mut *p.tx).await?;
     p.emit(

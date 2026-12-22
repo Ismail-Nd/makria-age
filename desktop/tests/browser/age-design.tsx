@@ -92,9 +92,12 @@ const desk = {
     task("T-2", "Player interaction with doors and levers", "ready", {
       assignee_agent_id: "a1",
       dependencies: ["T-1"],
+      blocked: true,
       documents: ["DES-02"],
     }),
-    task("T-3", "Hollow patrol behaviour", "in_review"),
+    task("T-3", "Hollow patrol behaviour", "in_review", {
+      needs_person: true,
+    }),
     task("T-4", "Main menu", "done"),
   ],
   docs: [
@@ -105,6 +108,25 @@ const desk = {
     run("r-1", "Player interaction", "awaiting_input"),
     run("r-2", "Hollow patrol", "running"),
     run("r-3", "Door audio", "failed"),
+  ],
+  requests: [
+    {
+      id: "q1",
+      title: "Lever animation",
+      needs: "A pull and a release clip",
+      task: "T-3",
+      from: "painter",
+      to: "builder",
+      owner: "m1",
+    },
+  ],
+  notices: [
+    {
+      id: "n1",
+      task: "T-2",
+      agent: "builder",
+      text: "DES-02 Game vision is now at version 3. The last run used version 2.",
+    },
   ],
   activity: [
     { id: 1, kind: "task.updated", detail: "T-3 in review", actor: "m2", at },
@@ -118,6 +140,7 @@ const agentSettings = {
   tools: ["search_knowledge", "read_artifact", "propose_artifact_version"],
   harness_preference: ["claude_code"],
   writable_paths: ["scenes/world/**"],
+  subscriptions: ["document.changed"],
   limits: { max_turns: 40, max_wall_minutes: 30 },
 };
 const source = (
@@ -170,6 +193,24 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
       if (path.startsWith("agents/")) return agentSettings;
       if (path.endsWith("/context")) return runContext;
       if (path.endsWith("/runner-key")) return { key: "sample-runner-key" };
+      if (path.endsWith("/comments"))
+        return [
+          {
+            id: "c1",
+            at,
+            author: "@painter",
+            to: "@builder",
+            human: false,
+            body: "Which height should the patrol path use?",
+          },
+          {
+            id: "c2",
+            at,
+            author: "Sample owner",
+            human: true,
+            body: "Two meters.",
+          },
+        ];
       if (path.endsWith("/events"))
         return [
           { seq: 1, event: { kind: "message", text: "Read the task brief." } },

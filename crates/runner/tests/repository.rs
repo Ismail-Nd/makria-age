@@ -1221,7 +1221,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude fin
             .collect()
     };
     let (allowed, limited) = (answers(&alices), answers(&bobs));
-    assert_eq!(allowed[0]["result"]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(allowed[0]["result"]["tools"].as_array().unwrap().len(), 6);
     assert_eq!(limited[0]["result"]["tools"].as_array().unwrap().len(), 1);
     assert!(allowed[2]["result"].is_object(), "{}", allowed[2]);
     assert!(limited[1]["result"].is_object(), "{}", limited[1]);
@@ -1232,6 +1232,39 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Claude fin
     let docs = f.alice.get(&format!("{}/desk", f.project)).await["docs"].clone();
     assert_eq!(docs.as_array().unwrap().len(), 1);
     assert_eq!(docs[0]["title"], "By tide");
+
+    // A question reaches the owner, and the answer reaches the harness.
+    let ask = r#"echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_owner","arguments":{"question":"Calm or stormy?"}}}' | "$(dirname "$0")/makria-mcp" > "$HOME/asked""#;
+    script(
+        &alices.join("bin/codex"),
+        &format!(
+            "#!/bin/sh\ncat > /dev/null\necho '{{\"type\":\"turn.started\"}}'\n{ask}\necho '{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"Asked\"}}}}'\necho '{{\"type\":\"turn.completed\"}}'\n"
+        ),
+    );
+    let task = f.status(&tide).await["task_id"].clone();
+    let run = f
+        .alice
+        .post(
+            &format!("/tasks/{}/runs", task.as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    let child = start(&alices, &tide_key);
+    for _ in 0..200 {
+        if f.status(id(&run)).await["status"] == "awaiting_input" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    f.alice
+        .post(
+            &format!("/runs/{}/answer", id(&run)),
+            json!({"answer":"Mostly calm"}),
+        )
+        .await;
+    let out = finish(child).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(read(&alices, "asked").contains("Mostly calm"));
 
     // Cancelling stops the harness and its helpers while they are silent.
     let task = f.status(&reef).await["task_id"].clone();

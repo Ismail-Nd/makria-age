@@ -11,6 +11,7 @@ export type AgentConfig = {
   tools: string[];
   harness_preference: string[];
   writable_paths: string[];
+  subscriptions: string[];
   limits: { max_turns: number; max_wall_minutes: number };
 };
 export type RunContext = {
@@ -45,6 +46,11 @@ const tools = [
   ["propose_artifact_version", "Propose documents"],
   ["post_message", "Message other agents"],
   ["ask_owner", "Ask you questions"],
+  ["request_dependency", "Ask other agents for work"],
+] as const;
+const subscriptions = [
+  ["task.ready", "Start a run when everything its task needs is done"],
+  ["document.changed", "Tell you when a document it used has a new version"],
 ] as const;
 
 /** Read the form back into the Studio's shape. */
@@ -53,6 +59,7 @@ export function agentSettings(form: FormData) {
     instructions: String(form.get("instructions") ?? ""),
     harness_preference: String(form.get("harness")).split(","),
     tools: form.getAll("tools").map(String),
+    subscriptions: form.getAll("subscriptions").map(String),
     limits: {
       max_turns: Number(form.get("max_turns")),
       max_wall_minutes: Number(form.get("max_wall_minutes")),
@@ -123,6 +130,21 @@ export function AgentFields({ agent }: { agent?: AgentConfig }) {
               name="tools"
               value={value}
               defaultChecked={agent?.tools.includes(value) ?? true}
+            />{" "}
+            {label}
+          </label>
+        ))}
+      </div>
+      <div className="mk-field" role="group" aria-label="Automatic steps">
+        <span>Automatic steps</span>
+        {subscriptions.map(([value, label]) => (
+          <label key={value} className="mk-actions">
+            <input
+              className="age-field mk-check"
+              type="checkbox"
+              name="subscriptions"
+              value={value}
+              defaultChecked={agent?.subscriptions.includes(value)}
             />{" "}
             {label}
           </label>

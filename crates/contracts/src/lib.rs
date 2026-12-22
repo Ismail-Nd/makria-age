@@ -145,6 +145,8 @@ impl RunStatus {
                 | (Running, Failed)
                 | (Running, Cancelled)
                 | (AwaitingInput, Cancelled)
+                | (AwaitingInput, Failed)
+                | (AwaitingInput, Submitted)
                 | (Submitted, Completed)
                 | (Submitted, Failed)
         )
@@ -257,10 +259,13 @@ impl AgentMessage {
         if self.body.trim().is_empty() {
             return Err("body must not be empty".into());
         }
+        if self.body.contains('\0') {
+            return Err("body must be text".into());
+        }
         if self.body.chars().count() > MESSAGE_BODY_MAX_CHARS {
             return Err(format!("body exceeds {MESSAGE_BODY_MAX_CHARS} characters"));
         }
-        if self.to_agent.trim().is_empty() {
+        if self.to_agent.trim().is_empty() || self.to_agent.contains('\0') {
             return Err("to_agent must not be empty".into());
         }
         Ok(())
@@ -430,6 +435,42 @@ pub struct NewArtifact {
     pub artifact_type: ArtifactType,
     pub key: String,
     pub title: String,
+}
+
+/// Ask another agent's owner for work the current task needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDependency {
+    /// Handle of the agent that should provide it.
+    pub to_agent: String,
+    pub title: String,
+    pub needs: String,
+}
+
+impl RequestDependency {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.title.contains('\0') || self.needs.contains('\0') {
+            return Err("title and needs must be text".into());
+        }
+        if self.title.trim().is_empty() || self.title.chars().count() > 200 {
+            return Err("title must have 1 to 200 characters".into());
+        }
+        if self
+            .title
+            .contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err("title must be one line".into());
+        }
+        if self.to_agent.contains('\0') {
+            return Err("to_agent must be text".into());
+        }
+        if self.needs.trim().is_empty() || self.needs.chars().count() > MESSAGE_BODY_MAX_CHARS {
+            return Err(format!(
+                "needs must have 1 to {MESSAGE_BODY_MAX_CHARS} characters"
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

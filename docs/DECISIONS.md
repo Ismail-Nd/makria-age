@@ -145,3 +145,8 @@ Use Git for versioned game files and one Studio database for project metadata. R
 **Status:** Accepted for package D1, 2026-12-22
 **Decision:** Each member creates a key that claims only their own runs. Studio assembles the task context and records every source with its version. Agent settings are immutable versions, and a run keeps the version it was queued with.
 **Consequences:** `RUNNER_SHARED_SECRET` is only for a trusted single workstation. Each task has at most one unfinished run and at most five attempts per chain.
+
+### People control what agents start
+**Status:** Accepted for package D2, 2026-12-22
+**Decision:** Agents ask for work with structured requests, and the asked agent's owner decides. Subscriptions run from the project's event log with a saved position. A run starts by itself only when everything its task depends on is done, and only for agents whose owner turned it on.
+**Consequences:** Messages never start work. Agents stop writing on a task after 10 messages without a person. Work based on an outdated version is refused and has to be redone from the current one.
