@@ -644,9 +644,13 @@ async fn run_changes_need_scope_and_an_independent_review() {
         serde_json::from_value(ok(claim).await).unwrap()
     };
     let call = |run: &RunAssignment, path: &str, body: &Value| {
+        let mut body = body.clone();
+        if body["branch"] == "age/run-test" {
+            body["branch"] = json!(format!("age/run-{}", run.run_id));
+        }
         http.post(format!("{api}/{}/{path}", run.run_id))
             .bearer_auth(&run.run_token)
-            .json(body)
+            .json(&body)
     };
     let world = "scenes/world/sea.tscn";
     let good = code_change("studio/harbor", world, 'b', Some(("passed", 0)));
@@ -669,6 +673,9 @@ async fn run_changes_need_scope_and_an_independent_review() {
     status(call(&run, "change", &hidden), 400).await;
     let lying = code_change("studio/harbor", world, 'b', Some(("passed", 1)));
     status(call(&run, "change", &lying), 400).await;
+    let mut borrowed = good.clone();
+    borrowed["branch"] = json!("main");
+    status(call(&run, "change", &borrowed), 400).await;
     let elsewhere = code_change("studio/other", world, 'b', None);
     status(call(&run, "change", &elsewhere), 409).await;
     status(
@@ -761,6 +768,38 @@ async fn run_changes_need_scope_and_an_independent_review() {
         409,
     )
     .await;
+    let broken = json!({"head_commit":"e".repeat(40),"note":"a\0b"});
+    status(
+        bob.req("POST", &format!("{failing_path}/reject"))
+            .json(&broken),
+        400,
+    )
+    .await;
+    // Newer decisions never push a waiting change out of the list, which has no output.
+    sqlx::query("ALTER TABLE run_changes DISABLE TRIGGER USER")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH n AS (INSERT INTO agent_runs SELECT (jsonb_populate_record(a,jsonb_build_object('id',
+            gen_random_uuid()))).* FROM agent_runs a,generate_series(1,60) WHERE a.id=$1 RETURNING id)
+         INSERT INTO run_changes SELECT (jsonb_populate_record(c,jsonb_build_object('run_id',n.id,
+            'created_at',now(),'status','rejected','reviewer_member_id',a.owner_member_id,'decided_at',now()))).*
+         FROM n,run_changes c JOIN agent_runs r ON r.id=c.run_id JOIN agents a ON a.id=r.agent_id
+         WHERE c.run_id=$1",
+    )
+    .bind(failing.run_id)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let listed = bob.get(&format!("{p}/changes")).await;
+    assert_eq!(listed.as_array().unwrap().len(), 51);
+    assert_eq!(listed[0]["run_id"], json!(failing.run_id));
+    assert!(!listed.to_string().contains("\"output\""));
+    sqlx::query("ALTER TABLE run_changes ENABLE TRIGGER USER")
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
     let rejected = bob.post(&format!("{failing_path}/reject"), verdict).await;
     assert_eq!(rejected["note"], "Fix the test");
 

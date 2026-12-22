@@ -1011,9 +1011,7 @@ function TeamWorkspace({
                       member={desk.member}
                       canReview={!!can("pr.merge")}
                       busy={busy}
-                      loadDiff={async (run) =>
-                        (await api<{ diff: string }>(`runs/${run}/change`)).diff
-                      }
+                      loadChange={(run) => api(`runs/${run}/change`)}
                       onDecide={(change, decision) =>
                         void mutate(
                           `runs/${change.run_id}/change/${decision}`,

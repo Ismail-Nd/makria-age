@@ -107,7 +107,7 @@ impl Sandbox<'_> {
         }
         cmd.args(["--remount-ro", "/", "--chdir", WORK, "--"])
             .args(program);
-        // bwrap itself is found through the runner's PATH. Nothing else is inherited.
+        // This PATH also finds bwrap itself. Nothing is inherited from the runner.
         cmd.env_clear()
             .env("PATH", path)
             .env("HOME", HOME)

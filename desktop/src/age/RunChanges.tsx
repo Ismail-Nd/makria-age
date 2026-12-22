@@ -11,16 +11,26 @@ export type RunChange = {
   branch: string;
   head_commit: string;
   files: { path: string; change: string; binary: boolean }[];
-  checks: { name: string; status: string; output: string }[];
+  checks: { name: string; status: string }[];
 };
 type Props = {
   changes: RunChange[];
   member: string;
   canReview: boolean;
   busy: boolean;
-  loadDiff: (run: string) => Promise<string>;
+  loadChange: (run: string) => Promise<{
+    diff: string;
+    checks: { name: string; output: string }[];
+  }>;
   onDecide: (change: RunChange, decision: "approve" | "reject") => void;
 };
+
+/** Characters that are invisible or reorder text would hide what a line really says. */
+const visible = (text: string) =>
+  text.replace(
+    /[\0-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff]/g,
+    (c) => `⟨U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+  );
 
 /** Agent code changes waiting for a person. A decision is recorded, nothing is merged. */
 export function RunChanges({ changes, ...props }: Props) {
@@ -34,10 +44,12 @@ function RunChangeRow({
   member,
   canReview,
   busy,
-  loadDiff,
+  loadChange,
   onDecide,
 }: Omit<Props, "changes"> & { change: RunChange }) {
-  const [diff, setDiff] = useState<string>();
+  const [loaded, setLoaded] =
+    useState<Awaited<ReturnType<Props["loadChange"]>>>();
+  const diff = loaded?.diff;
   const [error, setError] = useState("");
   const failed = change.checks.filter((check) => check.status !== "passed");
   const verdict = failed.length
@@ -48,7 +60,9 @@ function RunChangeRow({
   function open() {
     if (diff !== undefined) return;
     setError("");
-    loadDiff(change.run_id).then(setDiff, (reason) => setError(String(reason)));
+    loadChange(change.run_id).then(setLoaded, (reason) =>
+      setError(String(reason)),
+    );
   }
   return (
     <details
@@ -93,7 +107,14 @@ function RunChangeRow({
             <small className="age-section-label">
               {check.name} · {check.status.replace("_", " ")}
             </small>
-            <pre>{check.output || "No output"}</pre>
+            <pre>
+              {loaded
+                ? visible(
+                    loaded.checks.find((c) => c.name === check.name)?.output ||
+                      "No output",
+                  )
+                : "Loading output…"}
+            </pre>
           </div>
         ))}
         {error ? (
@@ -101,8 +122,10 @@ function RunChangeRow({
             {error}
           </div>
         ) : (
-          // Raw text on purpose: a reviewer must see every line exactly as submitted.
-          <pre aria-label="Diff">{diff ?? "Loading diff…"}</pre>
+          // Plain text on purpose: a diff viewer could hide lines that look like headers.
+          <pre aria-label="Diff">
+            {diff === undefined ? "Loading diff…" : visible(diff)}
+          </pre>
         )}
         {canReview && (
           <div className="mk-actions mk-end">

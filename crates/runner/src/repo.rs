@@ -82,7 +82,10 @@ fn revoked(run: &Run<'_>) -> impl Future<Output = ()> + use<> {
                 continue;
             };
             if let Ok(response) = request.send().await
-                && response.status() == StatusCode::UNAUTHORIZED
+                && matches!(
+                    response.status(),
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+                )
             {
                 return;
             }
@@ -522,16 +525,20 @@ async fn verify(check: &Check, work: &Workspace, read_only: &[PathBuf]) -> Resul
         }
     };
     sandbox::gone(&work.run_dir).await?;
-    out.extend(err);
-    let mut output = String::from_utf8_lossy(&out).replace('\0', "");
-    if output.lines().any(looks_secret) {
-        output = "[output withheld: it appears to contain a credential]".into();
-    }
-    while output.len() > MAX_CHECK_OUTPUT {
-        output = output
-            .chars()
-            .skip(output.len() - MAX_CHECK_OUTPUT)
-            .collect();
+    let clean = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\0', "");
+    let (out, err) = (clean(&out), clean(&err));
+    let mut output = match work.masked.len() {
+        0 => String::new(),
+        n => format!("[{n} credential-like files of this commit were empty during the check]\n"),
+    };
+    if out.lines().chain(err.lines()).any(looks_secret) {
+        output += "[output withheld: it appears to contain a credential]";
+    } else {
+        // Each stream keeps its end, and at least half of the space if it needs that much.
+        let space = MAX_CHECK_OUTPUT - output.len();
+        output += last(&out, space - err.len().min(space / 2));
+        let space = MAX_CHECK_OUTPUT - output.len();
+        output += last(&err, space);
     }
     Ok(CheckResult {
         name: check.name.clone(),
@@ -540,6 +547,14 @@ async fn verify(check: &Check, work: &Workspace, read_only: &[PathBuf]) -> Resul
         duration_ms: start.elapsed().as_millis() as u64,
         output,
     })
+}
+
+fn last(text: &str, bytes: usize) -> &str {
+    let mut at = text.len().saturating_sub(bytes);
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    &text[at..]
 }
 
 /// Read everything but keep only the end, where test runners print their verdict.

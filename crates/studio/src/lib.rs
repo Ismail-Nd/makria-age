@@ -182,7 +182,8 @@ impl From<sqlx::Error> for Error {
 }
 
 fn nonempty(s: &str) -> ResultApi<()> {
-    if s.trim().is_empty() {
+    // PostgreSQL text cannot hold NUL.
+    if s.trim().is_empty() || s.contains('\0') {
         Err(INVALID)
     } else {
         Ok(())
