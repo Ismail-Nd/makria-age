@@ -275,26 +275,30 @@ export function useGameRepository({
       <header>
         <GitBranch />
         <strong>Game repository</strong>
+        {shared && <p>Team · {shared}</p>}
       </header>
-      {shared && <p>Team · {shared}</p>}
       <p>
         {saved ||
           "Link the root of your local Git checkout. Its path stays on this device."}
       </p>
       {saved && (
-        <small>
+        <span
+          className="age-badge"
+          data-tone={checking ? "neutral" : active ? "success" : "warning"}
+        >
           {checking
             ? "Checking repository…"
             : active
               ? "Active checkout"
               : "Linked folder is inactive"}
-        </small>
+        </span>
       )}
       {shared && !saved && (
         <div className="mk-sync">
           <div className="mk-actions">
             <button
-              className="mk-primary"
+              className="age-button"
+              data-variant="primary"
               disabled={disabled}
               onClick={() => void chooseClone()}
             >
@@ -302,6 +306,7 @@ export function useGameRepository({
             </button>
             <label>
               <input
+                className="age-field mk-check"
                 type="checkbox"
                 checked={ssh}
                 onChange={(e) => setSsh(e.target.checked)}
@@ -312,6 +317,7 @@ export function useGameRepository({
           {preference && !autoClone && (
             <label>
               <input
+                className="age-field mk-check"
                 type="checkbox"
                 checked={remember}
                 onChange={(e) => setRemember(e.target.checked)}
@@ -325,6 +331,7 @@ export function useGameRepository({
       {autoClone && (
         <div className="mk-actions">
           <button
+            className="age-button"
             disabled={disabled}
             onClick={() => {
               localStorage.removeItem(preference);
@@ -332,7 +339,9 @@ export function useGameRepository({
               setRemember(false);
             }}
           >
-            Stop auto-cloning from {owner}
+            <span className="truncate" title={owner}>
+              Stop auto-cloning from {owner}
+            </span>
           </button>
         </div>
       )}
@@ -344,33 +353,58 @@ export function useGameRepository({
       )}
       <div className="mk-actions">
         {saved && !active && (
-          <button disabled={disabled} onClick={() => void connect(saved)}>
+          <button
+            className="age-button"
+            disabled={disabled}
+            onClick={() => void connect(saved)}
+          >
             Open linked folder
           </button>
         )}
         {!saved && isLocalProject(cwd) && (
-          <button disabled={disabled} onClick={() => void connect(cwd)}>
+          <button
+            className="age-button"
+            disabled={disabled}
+            onClick={() => void connect(cwd)}
+          >
             Link current folder
           </button>
         )}
-        <button disabled={disabled} onClick={() => void connect()}>
+        <button
+          className="age-button"
+          disabled={disabled}
+          onClick={() => void connect()}
+        >
           {saved ? "Change folder" : "Choose folder"}
         </button>
         {saved && (
-          <button disabled={disabled} onClick={unlink}>
+          <button
+            className="age-button"
+            data-variant="danger"
+            disabled={disabled}
+            onClick={unlink}
+          >
             Unlink folder
           </button>
         )}
         {admin && !shared && checkout?.github && (
           <button
+            className="age-button"
             disabled={disabled}
             onClick={() => void changeShared(checkout.github)}
           >
-            Share {checkout.github} with team
+            <span className="truncate" title={checkout.github}>
+              Share {checkout.github} with team
+            </span>
           </button>
         )}
         {admin && shared && (
-          <button disabled={disabled} onClick={() => void changeShared(null)}>
+          <button
+            className="age-button"
+            data-variant="danger"
+            disabled={disabled}
+            onClick={() => void changeShared(null)}
+          >
             Remove team link
           </button>
         )}
