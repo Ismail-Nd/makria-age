@@ -15,14 +15,17 @@ export type RunChange = {
   repo?: string;
   task_id?: string;
   task_key?: string;
-  created_at?: string;
+  superseded?: boolean;
+  outdated?: boolean;
   reviewer?: string | null;
   note?: string | null;
   integration?: {
     pull_request: number;
-    checks: { name: string; result: string; url?: string | null }[] | null;
-    passed: boolean | null;
+    checks: { name: string; result: string; url?: string | null }[];
+    passed: boolean;
+    checked_at: string | null;
     merge_commit: string | null;
+    merged_as?: string | null;
   } | null;
 };
 type Props = {
@@ -187,24 +190,26 @@ export function ChangeHistory({
 }) {
   return changes.map((change) => {
     const step = change.integration;
-    const replaced = changes.some(
-      (c) =>
-        c.task_id === change.task_id &&
-        (c.created_at ?? "") > (change.created_at ?? ""),
-    );
+    const stale = change.superseded
+      ? "Replaced"
+      : change.outdated
+        ? "Outdated"
+        : "";
     const [state, tone] = step?.merge_commit
       ? ["Merged", "success"]
       : change.status === "rejected"
         ? ["Rejected", "error"]
-        : replaced
-          ? ["Replaced", undefined]
-          : step?.passed === false
-            ? ["Checks not passed", "warning"]
+        : stale
+          ? [stale, undefined]
+          : step?.checked_at && !step.passed
+            ? step.checks.some((c) => c.result === "failed")
+              ? ["Checks failed", "error"]
+              : ["Checks not finished", "warning"]
             : step
               ? ["Pull request open", undefined]
               : ["Approved", "success"];
     const next =
-      change.status !== "approved" || step?.merge_commit || replaced
+      change.status !== "approved" || step?.merge_commit || stale
         ? undefined
         : change.owner === member
           ? !step && "publish"
@@ -224,7 +229,13 @@ export function ChangeHistory({
       ],
       step && ["Pull request", `${change.repo} #${step.pull_request}`],
       ...(step?.checks ?? []).map((c) => ["Check", `${c.name}: ${c.result}`]),
-      step?.merge_commit && ["Merge", step.merge_commit],
+      step?.merge_commit && [
+        "Merge",
+        step.merge_commit +
+          (step.merged_as
+            ? `, found merged on GitHub by ${step.merged_as}`
+            : ""),
+      ],
     ].filter((row) => !!row) as string[][];
     return (
       <details className="mk-doc" key={change.run_id}>

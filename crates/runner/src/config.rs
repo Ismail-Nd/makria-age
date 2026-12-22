@@ -44,6 +44,8 @@ pub struct Integration {
     pub branch: String,
     /// Another address of the same repository, for example for SSH.
     pub remote: Option<String>,
+    /// Names of the check runs that must exist and pass on GitHub, for example `build`.
+    pub checks: Vec<String>,
 }
 impl Integration {
     pub fn remote(&self, repo: &str) -> String {
@@ -111,9 +113,11 @@ impl Local {
                 };
                 !safe(&i.branch)
                     || i.branch.contains([':', '*', '?', '[', '^', '~', '\\'])
+                    || i.checks.is_empty()
+                    || i.checks.iter().any(|c| c.trim().is_empty())
                     || i.remote.as_deref().is_some_and(|r| !safe(r))
             }) {
-                return Err("runner configuration: invalid integration".into());
+                return Err("runner configuration: integrate needs a branch and the names of the required checks".into());
             }
             if repo.checks.len() > contracts::change::MAX_CHECKS
                 || repo.checks.iter().any(|c| {

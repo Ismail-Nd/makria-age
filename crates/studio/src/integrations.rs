@@ -36,9 +36,23 @@ enum Step {
 
 /// Why this change cannot go on. Everything is checked again at each step.
 async fn ready(p: &mut Project, r: Uuid, step: Step) -> ResultApi<Value> {
+    let v = published_or_approved(p, r, step).await?;
+    let stop = |code| Err(Error(StatusCode::CONFLICT, code));
+    if v["superseded"] == true {
+        return stop("stale_review");
+    }
+    if v["outdated"] == true {
+        return stop("stale_document");
+    }
+    Ok(v)
+}
+
+/// The same without what may have changed since. A merge that already happened stays true.
+async fn published_or_approved(p: &mut Project, r: Uuid, step: Step) -> ResultApi<Value> {
     let v: Value = sqlx::query_scalar(&format!(
-        "SELECT v||jsonb_build_object('diff',c.diff) FROM ({ITEM}) i(v) JOIN run_changes c
-             ON c.run_id=(v->>'run_id')::uuid WHERE c.run_id=$2"
+        "SELECT v||jsonb_build_object('diff',c.diff) FROM ({}) i(v) JOIN run_changes c
+             ON c.run_id=(v->>'run_id')::uuid WHERE c.run_id=$2",
+        item()
     ))
     .bind(p.id)
     .bind(r)
@@ -54,12 +68,6 @@ async fn ready(p: &mut Project, r: Uuid, step: Step) -> ResultApi<Value> {
     }
     if !v["merge_commit"].is_null() {
         return stop("already_merged");
-    }
-    if v["repo"] != v["game_repo"] || v["superseded"] == true {
-        return stop("stale_review");
-    }
-    if v["outdated"] == true {
-        return stop("stale_document");
     }
     Ok(v)
 }
@@ -83,26 +91,34 @@ fn allowed(p: &Project, v: &Value, step: Step) -> ResultApi<()> {
     }
 }
 
-const ITEM: &str = "SELECT jsonb_build_object('run_id',c.run_id,'status',c.status,'repo',c.repo,
-    'game_repo',p.game_repo,'branch',c.branch,'base_commit',c.base_commit,'head_commit',c.head_commit,
-    'files',c.files,'task_key',t.key,'title',t.title,'agent',a.handle,'owner',a.owner_member_id,
-    'reviewer',u.name,'pull_request',i.pull_request,'base_branch',i.base_branch,'merge_commit',i.merge_commit,
-    'superseded',EXISTS(SELECT FROM run_changes n JOIN agent_runs nr ON nr.id=n.run_id
+/// A newer change or another repository replaced this one, or a document it was given changed.
+pub const STALE: &str = "'superseded',c.repo IS DISTINCT FROM (SELECT game_repo FROM projects WHERE id=c.project_id)
+        OR EXISTS(SELECT FROM run_changes n JOIN agent_runs nr ON nr.id=n.run_id
         WHERE nr.task_id=r.task_id AND n.created_at>c.created_at),
     'outdated',EXISTS(SELECT FROM run_sources s JOIN artifacts d ON d.id=s.ref_id JOIN artifact_versions v
         ON v.id=d.current_approved_version_id WHERE s.run_id=r.id AND s.how='given' AND s.kind='document'
-        AND v.version<>s.version))
-    FROM run_changes c JOIN projects p ON p.id=c.project_id JOIN agent_runs r ON r.id=c.run_id
+        AND v.version<>s.version)";
+
+const ITEM: &str = "SELECT jsonb_build_object('run_id',c.run_id,'status',c.status,'repo',c.repo,
+    'branch',c.branch,'base_commit',c.base_commit,'head_commit',c.head_commit,
+    'files',c.files,'task_key',t.key,'title',t.title,'agent',a.handle,'owner',a.owner_member_id,
+    'reviewer',u.name,'pull_request',i.pull_request,'base_branch',i.base_branch,'merge_commit',i.merge_commit,$STALE)
+    FROM run_changes c JOIN agent_runs r ON r.id=c.run_id
     JOIN tasks t ON t.id=r.task_id JOIN agents a ON a.id=r.agent_id
     LEFT JOIN integrations i ON i.run_id=c.run_id
     LEFT JOIN project_members m ON m.id=c.reviewer_member_id LEFT JOIN users u ON u.id=m.user_id
     WHERE c.project_id=$1";
 
+fn item() -> String {
+    ITEM.replace("$STALE", STALE)
+}
+
 /// Approved changes that this member could publish or integrate now.
 async fn waiting(State(a): State<App>, headers: HeaderMap) -> ResultApi {
     let mut p = person(&a, &headers, false).await?;
     let all: Vec<Value> = sqlx::query_scalar(&format!(
-        "{ITEM} AND c.status='approved' AND i.merge_commit IS NULL ORDER BY c.decided_at"
+        "{} AND c.status='approved' AND i.merge_commit IS NULL ORDER BY c.decided_at",
+        item()
     ))
     .bind(p.id)
     .fetch_all(&mut *p.tx)
@@ -136,12 +152,12 @@ async fn change(State(a): State<App>, headers: HeaderMap, Path(r): Path<Uuid>) -
     .bind(r)
     .fetch_one(&mut *p.tx)
     .await?;
-    let step = if owner == p.member {
-        Step::Publish
+    Ok(Json(if owner == p.member {
+        ready(&mut p, r, Step::Publish).await?
     } else {
-        Step::Integrate
-    };
-    Ok(Json(ready(&mut p, r, step).await?))
+        // Marked when it is stale: its pull request may be merged but not recorded yet.
+        published_or_approved(&mut p, r, Step::Integrate).await?
+    }))
 }
 
 fn commit(s: &str) -> bool {
@@ -215,6 +231,27 @@ enum HostResult {
     Failed,
 }
 
+fn verdict(checks: &[HostCheck]) -> ResultApi<bool> {
+    let link = |url: &str| {
+        url.len() <= 500 && url.starts_with("https://") && !url.contains(char::is_control)
+    };
+    if checks.len() > 300
+        || checks.iter().any(|c| {
+            c.name.is_empty()
+                || c.name.len() > 200
+                || c.name.contains('\0')
+                || c.url.as_deref().is_some_and(|u| !link(u))
+        })
+    {
+        return Err(INVALID);
+    }
+    // No checks at all is not a pass.
+    Ok(checks.iter().any(|c| c.result == HostResult::Passed)
+        && checks
+            .iter()
+            .all(|c| matches!(c.result, HostResult::Passed | HostResult::Skipped)))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Checked {
@@ -231,25 +268,10 @@ async fn checked(
 ) -> ResultApi {
     let mut p = person(&a, &headers, true).await?;
     let v = ready(&mut p, r, Step::Integrate).await?;
-    let link = |url: &str| {
-        url.len() <= 500 && url.starts_with("https://") && !url.contains(char::is_control)
-    };
-    if v["head_commit"] != b.head_commit
-        || b.checks.len() > 200
-        || b.checks.iter().any(|c| {
-            c.name.is_empty()
-                || c.name.len() > 200
-                || c.name.contains('\0')
-                || c.url.as_deref().is_some_and(|u| !link(u))
-        })
-    {
+    if v["head_commit"] != b.head_commit {
         return Err(INVALID);
     }
-    // No checks at all is not a pass.
-    let passed = b.checks.iter().any(|c| c.result == HostResult::Passed)
-        && b.checks
-            .iter()
-            .all(|c| matches!(c.result, HostResult::Passed | HostResult::Skipped));
+    let passed = verdict(&b.checks)?;
     sqlx::query(
         "UPDATE integrations SET checks=$2,passed=$3,checked_by=$4,checked_at=now() WHERE run_id=$1",
     )
@@ -269,6 +291,14 @@ async fn checked(
 struct Merged {
     head_commit: String,
     merge_commit: String,
+    /// Set when the pull request was merged before this command, whoever did it.
+    found: Option<Found>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Found {
+    merged_as: String,
+    checks: Vec<HostCheck>,
 }
 
 async fn merged(
@@ -278,26 +308,39 @@ async fn merged(
     Json(b): Json<Merged>,
 ) -> ResultApi {
     let mut p = person(&a, &headers, true).await?;
-    let v = match ready(&mut p, r, Step::Integrate).await {
-        // The merge already happened on the Git host, so later news cannot undo the record.
-        Err(Error(_, "stale_review" | "stale_document")) => {
-            sqlx::query_scalar(&format!("{ITEM} AND c.run_id=$2"))
-                .bind(p.id)
-                .bind(r)
-                .fetch_one(&mut *p.tx)
-                .await?
-        }
-        v => v?,
-    };
+    // The merge already happened on the Git host, so later news cannot undo the record.
+    let v = published_or_approved(&mut p, r, Step::Integrate).await?;
     if v["head_commit"] != b.head_commit || !commit(&b.merge_commit) {
         return Err(INVALID);
     }
+    let mut merged_as = None;
+    if let Some(found) = b.found {
+        if found.merged_as.is_empty()
+            || found.merged_as.len() > 100
+            || found.merged_as.contains(char::is_control)
+        {
+            return Err(INVALID);
+        }
+        let passed = verdict(&found.checks)?;
+        sqlx::query(
+            "UPDATE integrations SET checks=$2,passed=$3,checked_by=$4,checked_at=now() WHERE run_id=$1",
+        )
+        .bind(r)
+        .bind(json!(found.checks))
+        .bind(passed)
+        .bind(p.member)
+        .execute(&mut *p.tx)
+        .await?;
+        merged_as = Some(found.merged_as);
+    }
     let saved = sqlx::query(
-        "UPDATE integrations SET merge_commit=$2,merged_by=$3,merged_at=now() WHERE run_id=$1 AND passed",
+        "UPDATE integrations SET merge_commit=$2,merged_by=$3,merged_at=now(),merged_as=$4 WHERE run_id=$1
+             AND (passed OR $4 IS NOT NULL)",
     )
     .bind(r)
     .bind(&b.merge_commit)
     .bind(p.member)
+    .bind(merged_as)
     .execute(&mut *p.tx)
     .await?;
     if saved.rows_affected() == 0 {

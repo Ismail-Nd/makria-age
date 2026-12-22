@@ -96,20 +96,25 @@ pub async fn submit(
 
 const SUMMARY: &str = "SELECT to_jsonb(c)-'digest'-'diff'-'project_id'||jsonb_build_object(
     'title',t.title,'task_id',t.id,'task_key',t.key,'agent',a.handle,'owner',a.owner_member_id,
-    'run_status',r.status,'reviewer',u.name,'integration',to_jsonb(i)-'run_id'-'project_id')
+    'run_status',r.status,'reviewer',u.name,'integration',to_jsonb(i)-'run_id'-'project_id',$STALE)
     FROM run_changes c JOIN agent_runs r ON r.id=c.run_id JOIN agents a ON a.id=r.agent_id
     JOIN tasks t ON t.id=r.task_id LEFT JOIN integrations i ON i.run_id=c.run_id
     LEFT JOIN project_members m ON m.id=c.reviewer_member_id LEFT JOIN users u ON u.id=m.user_id
     WHERE c.project_id=$1";
+
+fn summary() -> String {
+    SUMMARY.replace("$STALE", integrations::STALE)
+}
 
 pub async fn recent(p: &mut Project) -> ResultApi<Vec<Value>> {
     Ok(
         // Everything that still needs a decision, then the latest decisions.
         sqlx::query_scalar(&format!(
             "SELECT v||jsonb_build_object('checks',(SELECT coalesce(jsonb_agg(k-'output'),'[]')
-                 FROM jsonb_array_elements(v->'checks') k)) FROM ({SUMMARY} AND (c.status='pending' OR
+                 FROM jsonb_array_elements(v->'checks') k)) FROM ({} AND (c.status='pending' OR
                  c.run_id IN (SELECT run_id FROM run_changes WHERE project_id=$1 AND status<>'pending'
-                 ORDER BY created_at DESC LIMIT 50)) ORDER BY c.status='pending' DESC,c.created_at DESC) s(v)"
+                 ORDER BY created_at DESC LIMIT 50)) ORDER BY c.status='pending' DESC,c.created_at DESC) s(v)",
+            summary()
         ))
         .bind(p.id)
         .fetch_all(&mut *p.tx)
@@ -123,7 +128,7 @@ async fn list(State(a): State<App>, h: Human, Path(id): Path<Uuid>) -> ResultApi
 }
 
 async fn read(p: &mut Project, r: Uuid) -> ResultApi<Value> {
-    let mut v: Value = sqlx::query_scalar(&format!("{SUMMARY} AND c.run_id=$2"))
+    let mut v: Value = sqlx::query_scalar(&format!("{} AND c.run_id=$2", summary()))
         .bind(p.id)
         .bind(r)
         .fetch_one(&mut *p.tx)

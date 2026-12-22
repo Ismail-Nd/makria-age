@@ -2365,7 +2365,8 @@ async fn only_reviewed_and_checked_changes_are_integrated() {
         .await;
     ok(approve(2)).await;
     refused(step(&theirs, "checks", good.clone()), "stale_document").await;
-    refused(at(&theirs, &format!("/{}", job.run_id)), "stale_document").await;
+    let seen = ok(at(&theirs, &format!("/{}", job.run_id))).await;
+    assert_eq!(seen["outdated"], true);
     ok(step(&theirs, "merged", merge.clone())).await;
     refused(step(&theirs, "merged", merge), "already_merged").await;
     refused(step(&theirs, "checks", good), "already_merged").await;

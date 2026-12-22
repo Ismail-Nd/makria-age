@@ -62,7 +62,7 @@ A runner key claims only its member's runs. Studio stores its hash, and creating
 
 Studio holds no GitHub credentials. `makria-runner publish` and `integrate` use the member's own `gh` sign-in, and only for repositories that member's local file allows. The runner never reads the token. Studio refuses the shared runner secret for these steps, and nobody integrates a change of their own agent. The integrator's computer fetches the pull request and compares the commit, its parent and its diff with what was reviewed. Studio trusts that computer's report about checks and the merge. Protect the target branch on GitHub too: require a pull request, a review and passing checks. See [E2 evidence](validation/E2.md).
 
-Repository runs reach the project tools through a socket. The run token stays outside the sandbox, but anything inside it can call the tools its agent is allowed to use.
+Repository runs reach the project tools through a socket. The run token stays outside the sandbox, but anything inside it can call the tools its agent is allowed to use. Calls that contain an exact copy of the harness sign-in are refused.
 
 ## Coordination between agents
 

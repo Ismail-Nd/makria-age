@@ -6,11 +6,11 @@ CREATE TABLE integrations (
     -- As read from the Git host by the person who integrates, never reported by the agent's owner.
     checks jsonb NOT NULL DEFAULT '[]', passed boolean NOT NULL DEFAULT false,
     checked_by uuid, checked_at timestamptz,
-    merge_commit text, merged_by uuid, merged_at timestamptz,
-    UNIQUE(project_id,pull_request),
+    -- `merged_by` recorded the merge. `merged_as` is the Git host account when it was found merged already.
+    merge_commit text, merged_by uuid, merged_at timestamptz, merged_as text,
     CHECK((checked_by IS NULL)=(checked_at IS NULL)),
     CHECK((merge_commit IS NULL)=(merged_by IS NULL)), CHECK((merge_commit IS NULL)=(merged_at IS NULL)),
-    CHECK(merge_commit IS NULL OR passed),
+    CHECK(merge_commit IS NULL OR passed OR merged_as IS NOT NULL),
     FOREIGN KEY(project_id,run_id) REFERENCES agent_runs(project_id,id),
     FOREIGN KEY(project_id,published_by) REFERENCES project_members(project_id,id),
     FOREIGN KEY(project_id,checked_by) REFERENCES project_members(project_id,id),

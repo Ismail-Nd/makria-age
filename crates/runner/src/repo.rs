@@ -71,7 +71,7 @@ async fn work(run: &mut Run<'_>, state: &State, local: &Local) -> Result<String>
     let mut work = state
         .prepare(job.run_id, slug, &repo.checkout, &repo.base)
         .await?;
-    let mut secrets = harness.secrets();
+    let mut secrets = logins(&harness.credentials);
     secrets.push(job.run_token.clone());
     let tools = Tools::open(run)?;
     let summary = {
@@ -85,14 +85,17 @@ async fn work(run: &mut Run<'_>, state: &State, local: &Local) -> Result<String>
             files: tools.files(),
             network: true,
         };
+        let (login, fixed) = (harness.credentials.clone(), secrets.clone());
+        let known: tools::Secrets =
+            std::sync::Arc::new(move || [fixed.clone(), logins(&login)].concat());
         tokio::select! {
             r = converse(run, &harness, &sandbox, &secrets, &tools.names) => r?,
-            _ = tools.serve() => unreachable!(),
+            _ = tools.serve(known) => unreachable!(),
         }
     };
     // No process of the harness is left, so the worktree can no longer change.
     let changes = work.changes(&job.writable_paths).await?;
-    secrets.extend(harness.secrets());
+    secrets.extend(logins(&harness.credentials));
     if work.contains(&changes, &secrets)? {
         return Err("the change contains a credential".into());
     }
@@ -225,28 +228,6 @@ impl Harness {
         Err("no signed-in harness is available on this runner".into())
     }
 
-    /// Token values from the sign-in files, to recognize them in anything that leaves here.
-    fn secrets(&self) -> Vec<String> {
-        fn collect(v: &Value, out: &mut Vec<String>) {
-            match v {
-                Value::String(s) if s.len() >= 20 => out.push(s.clone()),
-                Value::Array(items) => items.iter().for_each(|v| collect(v, out)),
-                Value::Object(items) => items.values().for_each(|v| collect(v, out)),
-                _ => {}
-            }
-        }
-        let mut out = vec![];
-        for (path, _) in &self.credentials {
-            if let Some(v) = fs::read(path)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-            {
-                collect(&v, &mut out);
-            }
-        }
-        out
-    }
-
     // Neither harness gets the run token: a model that had it could submit a change that
     // skipped the checks here. The project tools reach the Studio through this process.
     fn arguments(&self, tools: &[&str], wait: u64) -> Vec<String> {
@@ -290,6 +271,28 @@ impl Harness {
             .chain((self.kind == HarnessKind::Codex).then(|| "-".into()))
             .collect()
     }
+}
+
+/// Token values from the sign-in files, to recognize them in anything that leaves here.
+fn logins(credentials: &[(std::path::PathBuf, String)]) -> Vec<String> {
+    fn collect(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if s.len() >= 20 => out.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| collect(v, out)),
+            Value::Object(items) => items.values().for_each(|v| collect(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for (path, _) in credentials {
+        if let Some(v) = fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            collect(&v, &mut out);
+        }
+    }
+    out
 }
 
 async fn converse(

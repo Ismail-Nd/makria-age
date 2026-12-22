@@ -146,8 +146,16 @@ it("traces a merged change and offers the next step to the right person", async 
     pull_request: 7,
     checks: [{ name: "build", result: "failed" }],
     passed: false,
+    checked_at: null as string | null,
     merge_commit: null,
   };
+  const fresh = await show({ ...approved, integration }, "bob");
+  expect(fresh.textContent).toContain("Pull request open");
+  for (const stale of [{ superseded: true }, { outdated: true }])
+    expect(
+      (await show({ ...approved, ...stale }, "alice")).textContent,
+    ).not.toContain("runner ");
+  integration.checked_at = "2026-12-22T10:00:00Z";
   const published = { ...approved, integration };
   expect((await show(published, "bob")).textContent).toContain(
     "runner integrate run",
@@ -156,7 +164,7 @@ it("traces a merged change and offers the next step to the right person", async 
     await show(published, "alice"),
     await show(published, "bob", false),
   ]) {
-    expect(host.textContent).toContain("Checks not passed");
+    expect(host.textContent).toContain("Checks failed");
     expect(host.textContent).not.toContain("runner ");
   }
 

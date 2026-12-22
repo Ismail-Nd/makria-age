@@ -130,6 +130,7 @@ const desk = {
       integration: {
         pull_request: 12,
         passed: false,
+        checked_at: at,
         merge_commit: null,
         checks: [
           { name: "build", result: "failed" },
@@ -156,6 +157,7 @@ const desk = {
       integration: {
         pull_request: 9,
         passed: true,
+        checked_at: at,
         merge_commit: "d".repeat(40),
         checks: [{ name: "build", result: "passed" }],
       },

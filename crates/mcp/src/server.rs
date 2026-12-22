@@ -6,7 +6,7 @@
 //! messages; logs go to stderr.
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::tools::{self, StudioTools, ToolError};
 
@@ -18,7 +18,7 @@ pub const INVALID_REQUEST: i64 = -32600;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 
-/// Largest accepted line (1 MiB); longer lines are rejected, not buffered forever.
+/// Largest accepted line (1 MiB); a longer line ends the connection.
 const MAX_LINE: usize = 1 << 20;
 
 pub struct McpServer<T> {
@@ -40,30 +40,39 @@ impl<T: StudioTools> McpServer<T> {
     }
 
     /// Serve until `reader` reaches EOF.
-    pub async fn serve<R, W>(&self, reader: R, mut writer: W) -> std::io::Result<()>
+    pub async fn serve<R, W>(&self, mut reader: R, mut writer: W) -> std::io::Result<()>
     where
         R: AsyncBufRead + Unpin,
         W: AsyncWrite + Unpin,
     {
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next_line().await? {
-            if line.trim().is_empty() {
+        loop {
+            let mut line = vec![];
+            let mut limited = (&mut reader).take(MAX_LINE as u64 + 1);
+            if limited.read_until(b'\n', &mut line).await? == 0 {
+                break;
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let response = if line.len() > MAX_LINE {
+            // What follows an oversized message cannot be told apart from it.
+            let too_large = line.len() > MAX_LINE;
+            let response = if too_large {
                 Some(error_response(
                     Value::Null,
                     INVALID_REQUEST,
                     "message too large",
                 ))
             } else {
-                self.handle_line(&line).await
+                self.handle_line(&String::from_utf8_lossy(&line)).await
             };
             if let Some(resp) = response {
                 let mut out = serde_json::to_vec(&resp).expect("json");
                 out.push(b'\n');
                 writer.write_all(&out).await?;
                 writer.flush().await?;
+            }
+            if too_large {
+                break;
             }
         }
         Ok(())
@@ -233,6 +242,17 @@ mod tests {
         }
         srv.await.unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn an_endless_message_is_not_buffered() {
+        let endless = tokio::io::repeat(b'x');
+        let mut out = vec![];
+        McpServer::new(MockStudioTools::default(), tools::TOOL_NAMES)
+            .serve(BufReader::new(endless), &mut out)
+            .await
+            .unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("too large"));
     }
 
     #[tokio::test]

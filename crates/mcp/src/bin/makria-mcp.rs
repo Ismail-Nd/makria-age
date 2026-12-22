@@ -29,13 +29,12 @@ async fn main() -> std::process::ExitCode {
     if let [_, option, socket] = &std::env::args().collect::<Vec<_>>()[..]
         && option == "--relay"
     {
-        return match relay(socket).await {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("makria-mcp: {e}");
-                std::process::ExitCode::FAILURE
-            }
-        };
+        let result = relay(socket).await;
+        if let Err(e) = &result {
+            eprintln!("makria-mcp: {e}");
+        }
+        // Returning would wait for a read of stdin that may never end.
+        std::process::exit(result.is_err().into());
     }
 
     let config = match StudioConfig::from_env() {
@@ -77,6 +76,9 @@ async fn relay(socket: &str) -> std::io::Result<()> {
         tokio::io::copy(&mut from, &mut out).await?;
         out.flush().await
     };
-    // Answers may still arrive after the last question.
-    tokio::try_join!(send, receive).map(|_| ())
+    // Answers may still arrive after the last question. Nothing follows the end of the answers.
+    tokio::select! {
+        r = receive => r,
+        Err(e) = send => Err(e),
+    }
 }

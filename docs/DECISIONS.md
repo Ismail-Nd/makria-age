@@ -154,4 +154,4 @@ Use Git for versioned game files and one Studio database for project metadata. R
 ### Integration through members' own accounts
 **Status:** Accepted for package E2, 2026-12-22
 **Decision:** Studio decides who may publish or merge an approved change and records it. The work happens on members' computers with their own `gh` sign-in. The person who merges is never the agent's owner, and their computer compares the pull request with what was reviewed.
-**Consequences:** Studio needs no GitHub App or token. Merging needs at least one passing check. Studio trusts the integrator's runner to report checks, so the target branch should also be protected on GitHub.
+**Consequences:** Studio needs no GitHub App or token. Merging needs the check runs named in the integrator's local file. Studio trusts the integrator's runner to report checks, so the target branch should also be protected on GitHub.

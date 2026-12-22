@@ -790,7 +790,11 @@ async fn remote_git(mirror: &Path, args: &[&str]) -> Result<Vec<u8>> {
     ];
     let all: Vec<_> = helper.iter().chain(args).copied().collect();
     let sign_in = crate::integrate::sign_in();
-    git_as(mirror, None, &all, b"", MAX_GIT_OUTPUT, sign_in).await
+    let work = git_as(mirror, None, &all, b"", MAX_GIT_OUTPUT, sign_in);
+    // Other runs wait for the lock that the caller holds.
+    tokio::time::timeout(std::time::Duration::from_secs(300), work)
+        .await
+        .map_err(|_| "the remote repository did not answer in time")?
 }
 
 impl Workspace {

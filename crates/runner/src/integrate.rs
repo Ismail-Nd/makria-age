@@ -33,11 +33,26 @@ pub struct Change {
     pub diff: String,
     #[serde(default)]
     pub step: String,
+    #[serde(default)]
+    superseded: bool,
+    #[serde(default)]
+    outdated: bool,
 }
 impl Change {
+    /// GitHub limits titles, and a line break could imitate a trailer.
+    fn heading(&self) -> String {
+        let title: String = self
+            .title
+            .replace(char::is_control, " ")
+            .chars()
+            .take(180)
+            .collect();
+        format!("{}: {title}", self.task_key)
+    }
+
     fn trailers(&self) -> String {
         format!(
-            "AGE-Task: {}\nAGE-Run: {}\nAGE-Agent: @{}\nReviewed-by: {}\n",
+            "AGE-Task: {}\nAGE-Run: {}\nAGE-Agent: {}\nReviewed-by: {}\n",
             self.task_key,
             self.run_id,
             self.agent,
@@ -124,7 +139,7 @@ pub async fn publish(studio: &Studio<'_>, local: &Local, run: Uuid) -> Result<u6
         Some(pull) => pull.clone(),
         None => {
             let body = json!({
-                "title": format!("{}: {}", change.task_key, change.title),
+                "title": change.heading(),
                 "head": change.branch,
                 "base": target.branch,
                 "body": format!(
@@ -182,6 +197,12 @@ pub async fn integrate(studio: &Studio<'_>, local: &Local, run: Uuid) -> Result<
     if !done && pull["state"] != "open" {
         return Err("the pull request was closed".into());
     }
+    if !done && change.superseded {
+        return Err("a newer change or another repository replaced this one".into());
+    }
+    if !done && change.outdated {
+        return Err("a document this change is based on has a newer approved version".into());
+    }
     // The diff in the Studio came from the owner's computer. Compare it with the real commit.
     let state = State::open(&local.state_dir()?)?;
     state
@@ -196,13 +217,25 @@ pub async fn integrate(studio: &Studio<'_>, local: &Local, run: Uuid) -> Result<
         )
         .await?;
 
-    let checks = host.checks(&change.head_commit).await?;
+    let checks = host.checks(&change.head_commit, &target.checks).await?;
     for check in &checks {
         eprintln!(
             "Check {}: {}",
             check["name"].as_str().unwrap_or_default(),
             check["result"].as_str().unwrap_or_default()
         );
+    }
+    if done {
+        // For example after a lost connection. Record what happened, whatever the checks say now.
+        let commit = pull["merge_commit_sha"]
+            .as_str()
+            .ok_or("unexpected answer from gh")?;
+        let account = pull["merged_by"]["login"].as_str().unwrap_or("unknown");
+        let body = json!({"head_commit":change.head_commit,"merge_commit":commit,
+            "found":{"merged_as":account,"checks":checks}});
+        studio.send(&format!("/{run}/merged"), Some(body)).await?;
+        eprintln!("This pull request was already merged on GitHub by {account}");
+        return Ok(commit.into());
     }
     let body = json!({"head_commit":change.head_commit,"checks":checks});
     let recorded = studio.send(&format!("/{run}/checks"), Some(body)).await?;
@@ -211,20 +244,18 @@ pub async fn integrate(studio: &Studio<'_>, local: &Local, run: Uuid) -> Result<
         return Err(if is("failed") {
             "a check failed, so this was not merged"
         } else if is("pending") {
-            "checks are still running, try again later"
+            "a check has not finished, or a required one has not appeared yet. Try again later"
         } else {
             "the pull request has no passing check, so this was not merged"
         }
         .into());
     }
-    let commit = if done {
-        pull["merge_commit_sha"].clone()
-    } else {
+    let commit = {
         // GitHub refuses if the branch moved after the comparison above.
         let body = json!({
             "sha": change.head_commit,
             "merge_method": "merge",
-            "commit_title": format!("{}: {} (#{number})", change.task_key, change.title),
+            "commit_title": format!("{} (#{number})", change.heading()),
             "commit_message": change.trailers(),
         });
         host.call("PUT", &format!("{path}/merge"), Some(body))
@@ -283,7 +314,10 @@ impl GitHub {
     }
 
     /// Check runs, for example GitHub Actions builds, and the older commit statuses.
-    async fn checks(&self, commit: &str) -> Result<Vec<Value>> {
+    ///
+    /// GitHub lists a job only once it exists, so the member's file names the ones to wait for.
+    /// Anyone who can push can write a status, so only a check run counts as a required one.
+    async fn checks(&self, commit: &str, required: &[String]) -> Result<Vec<Value>> {
         let link = |v: &Value| {
             v.as_str()
                 .filter(|u| u.starts_with("https://"))
@@ -313,6 +347,16 @@ impl GitHub {
             };
             checks.push(json!({"name":run["name"],"result":result,"url":link(&run["html_url"])}));
         }
+        let listed = checks.len();
+        for name in required {
+            if !checks
+                .iter()
+                .any(|c| c["name"] == **name && c["result"] == "passed")
+            {
+                checks.push(json!({"name":name,"result":"pending","url":null}));
+            }
+        }
+        let missing = checks.len() - listed;
         for status in statuses["statuses"].as_array().into_iter().flatten() {
             let result = match status["state"].as_str() {
                 Some("success") => "passed",
@@ -327,7 +371,7 @@ impl GitHub {
             .iter()
             .filter_map(|v| v["total_count"].as_u64())
             .sum::<u64>();
-        if total != checks.len() as u64 {
+        if total != (checks.len() - missing) as u64 {
             return Err("the pull request has too many checks to read".into());
         }
         Ok(checks)
@@ -353,5 +397,23 @@ pub fn sign_in() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect();
     all.push(("GH_PROMPT_DISABLED", "1".into()));
     all.push(("NO_COLOR", "1".into()));
+    // Nobody can answer a question that SSH asks here.
+    all.push(("GIT_SSH_COMMAND", "ssh -o BatchMode=yes".into()));
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_title_stays_one_short_line() {
+        let change: Change = serde_json::from_value(json!({
+            "run_id":Uuid::nil(),"repo":"a/b","branch":"x","base_commit":"","head_commit":"","files":[],
+            "task_key":"MKR-1","title":format!("Calm\nReviewed-by: eve {}", "x".repeat(3000)),
+            "agent":"tide","reviewer":"Bob\nAGE-Run: 1","pull_request":null,"base_branch":null
+        }))
+        .unwrap();
+        assert!(!change.heading().contains('\n') && change.heading().chars().count() < 250);
+        assert_eq!(change.trailers().lines().count(), 4);
+    }
 }

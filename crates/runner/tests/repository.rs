@@ -28,7 +28,8 @@ prompt=$(cat)
 echo '{"type":"system","subtype":"init","session_id":"fake","apiKeySource":"KEY_SOURCE","mcp_servers":[{"name":"makria","status":"connected"}]}'
 printf '%s\n' "$prompt" | sed -n 's/^RUN: //p' > /tmp/script
 sh /tmp/script > /tmp/out 2>&1
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$*"'"}]}}'
+said=$(echo "$*" | tr -d '"\\')
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$said"'"}]}}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Edited"}'
 "#;
 const LOGIN: &str = "codex-login-token-0123456789";
@@ -1601,7 +1602,7 @@ async fn a_sandboxed_agent_uses_project_tools_without_the_run_token() {
     let call = |name: &str, arguments: Value| {
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
             "params":{"name":name,"arguments":arguments}});
-        format!("echo '{request}' | /opt/age/makria-mcp --relay /opt/age/tools.sock")
+        format!("echo '{request}' | /.age/makria-mcp --relay /.age/tools.sock")
     };
     let run = f
         .queue(
@@ -1609,9 +1610,12 @@ async fn a_sandboxed_agent_uses_project_tools_without_the_run_token() {
             &format!(
                 "echo '# calm' >> scripts/tide.gd
                  env | grep -c MAKRIA
+                 login=$(grep -o 'codex-login-token-[0-9]*' $HOME/.codex/auth.json | head -1)
+                 {}
                  {}
                  {}
                  {}",
+                call("search_knowledge", json!({"query":"LOGIN"})).replace("LOGIN", "'$login'"),
                 call("search_knowledge", json!({"query":"tides"})),
                 call(
                     "post_message",
@@ -1636,6 +1640,10 @@ async fn a_sandboxed_agent_uses_project_tools_without_the_run_token() {
     let summary = f.status(&run).await["summary"].as_str().unwrap().to_owned();
     assert!(summary.starts_with("Done. 0 "), "{summary}");
     assert!(summary.contains("Very"), "{summary}");
+    assert!(
+        summary.contains("the text contains a credential"),
+        "{summary}"
+    );
     let context = f.alice.get(&format!("/runs/{run}/context")).await;
     assert_eq!(context["denials"][0]["tool"], "post_message");
     assert_eq!(context["denials"].as_array().unwrap().len(), 1);
@@ -1727,6 +1735,7 @@ impl Host {
                 git(&self.remote, &["update-ref", "refs/heads/main", &merge]);
                 let pull = &mut state.pulls[n - 1];
                 pull["merged"] = json!(true);
+                pull["merged_by"] = json!({"login":"octo"});
                 pull["state"] = json!("closed");
                 pull["merge_commit_sha"] = json!(merge);
                 (200, json!({"sha":merge,"merged":true}))
@@ -1809,7 +1818,7 @@ async fn a_change_goes_from_task_to_reviewed_merge() {
             .post(&format!("{}/runner-key", f.project), json!({}))
             .await,
     ];
-    let allow = json!({"branch":"main","remote":remote});
+    let allow = json!({"branch":"main","remote":remote,"checks":["build"]});
     let path = format!(
         "{}:{}",
         f.dir.join("bin").display(),
@@ -1917,9 +1926,16 @@ async fn a_change_goes_from_task_to_reviewed_merge() {
         alice(&f, &["integrate", &second]).await,
         "someone other than the agent's owner",
     );
-    refused(bob(&f, &["integrate", &second]).await, "no passing check");
-    host.checks(&[("build", ""), ("test", "success")]);
-    refused(bob(&f, &["integrate", &second]).await, "still running");
+    // GitHub does not list a job before it exists, so the required one has to be there.
+    for list in [
+        &[][..],
+        &[("test", "success")],
+        &[("build", ""), ("test", "success")],
+        &[("build", "skipped"), ("test", "success")],
+    ] {
+        host.checks(list);
+        refused(bob(&f, &["integrate", &second]).await, "has not finished");
+    }
     host.checks(&[("build", "failure"), ("test", "success")]);
     refused(bob(&f, &["integrate", &second]).await, "a check failed");
     assert_eq!(host.main(), start);
@@ -1996,6 +2012,34 @@ async fn a_change_goes_from_task_to_reviewed_merge() {
         assert!(message.contains(part), "{message}");
     }
     refused(bob(&f, &["integrate", &third]).await, "already merged");
+
+    // A merge that Studio never heard of can still be recorded, whatever happened since.
+    let foam = f.queue(&agent, "echo '# foam' > scripts/foam.gd").await;
+    assert!(f.run().await.status.success());
+    decide(&f, &foam, "approve", Value::Null).await;
+    let out = alice(&f, &["publish", &foam]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    let head = f.bob.get(&format!("/runs/{foam}/change")).await["head_commit"].clone();
+    let merge = json!({"sha":head,"commit_title":"By hand","commit_message":""});
+    host.answer("PUT", "/repos/Studio/Harbor/pulls/3/merge", &merge);
+    let task = f.bob.get(&format!("/runs/{foam}/change")).await["task_id"].clone();
+    f.alice
+        .post(
+            &format!("/tasks/{}/runs", task.as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    assert!(f.run().await.status.success());
+    host.checks(&[("build", "failure")]);
+    refused(alice(&f, &["integrate", &foam]).await, "replaced this one");
+    let out = bob(&f, &["integrate", &foam]).await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert!(log(&out).contains("already merged on GitHub by octo"));
+    let found = f.bob.get(&format!("/runs/{foam}/change")).await;
+    assert_eq!(found["superseded"], true);
+    assert_eq!(found["integration"]["merge_commit"], host.main());
+    assert_eq!(found["integration"]["merged_as"], "octo");
+    assert_eq!(found["integration"]["passed"], false);
     github.abort();
     f.finish().await;
 }
