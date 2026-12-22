@@ -187,3 +187,70 @@ it("shares a single rail and panel across team pages, previews and Git review", 
   expect(host.querySelector(".mk-panel")).toBeNull();
   expect(host.querySelector(".ag-viewport")).toBeTruthy();
 });
+
+it("plays a browser game inside AGE and restarts it when files change", async () => {
+  await act(async () => root.unmount());
+  vi.useFakeTimers();
+  try {
+    let revision = "a";
+    vi.mocked(invoke).mockImplementation(async (command) =>
+      command === "web_game_open"
+        ? { name: "Dawn", url: "http://127.0.0.1:9/token/index.html" }
+        : revision,
+    );
+    vi.mocked(listProjectFiles).mockResolvedValue([
+      {
+        relative: "age.game.json",
+        path: "/game/age.game.json",
+        name: "age.game.json",
+      },
+    ] as Awaited<ReturnType<typeof listProjectFiles>>);
+    root = createRoot(host);
+    await act(async () => root.render(createElement(GameStage, props)));
+    await click("Launch age.game.json");
+    const frame = () => host.querySelector("iframe");
+    expect(ask).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("web_game_open", {
+      cwd: "/game",
+      manifest: "age.game.json",
+    });
+    expect(frame()?.getAttribute("src")).toBe(
+      "http://127.0.0.1:9/token/index.html",
+    );
+    expect(frame()?.getAttribute("sandbox")).not.toContain("top-navigation");
+    const first = frame();
+    const tick = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+    await tick();
+    expect(frame()).toBe(first);
+    revision = "b";
+    await tick();
+    expect(frame()).toBe(first);
+    await tick();
+    expect(frame()).not.toBe(first);
+    await click("Assets");
+    expect(frame()).toBeNull();
+    await click("Launch age.game.json");
+    await click("Close game");
+    expect(frame()).toBeNull();
+    expect(host.querySelector(".ag-strip")).not.toBeNull();
+  } finally {
+    vi.mocked(invoke).mockReset();
+    vi.useRealTimers();
+  }
+});
+
+it("recognises browser games without mistaking websites for them", () => {
+  const list = (...names: string[]) =>
+    inventory(
+      names.map((relative) => ({
+        relative,
+        path: "/g/" + relative,
+        name: relative.split("/").pop()!,
+      })) as Parameters<typeof inventory>[0],
+    ).manifests.map((f) => f.relative);
+  expect(list("index.html", "main.js")).toEqual(["index.html"]);
+  expect(list("index.html", "age.game.json")).toEqual(["age.game.json"]);
+  expect(list("index.html", "package.json")).toEqual([]);
+  expect(list("index.html", "project.godot")).toEqual(["project.godot"]);
+  expect(list("docs/index.html")).toEqual([]);
+});

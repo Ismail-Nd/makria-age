@@ -42,7 +42,13 @@ import { HarnessIcon } from "../features/sessions/ui/HarnessIcon";
 import { prettyParent } from "../shared/lib/paths";
 import { SearchableSelect } from "../shared/ui/SearchableSelect";
 import { ChangeReview } from "./ChangeReview";
-import { inventory, preferredEditor } from "./stageModel";
+import { GamePlay } from "./GamePlay";
+import {
+  engineName,
+  inventory,
+  isWebGame,
+  preferredEditor,
+} from "./stageModel";
 import "./stage.css";
 
 type Props = {
@@ -115,6 +121,8 @@ export function GameStage({
   const [page, setPage] = useState(0);
   const [assets, setAssets] = useState(false);
   const [review, setReview] = useState(false);
+  /** The browser game on screen, as its folder and manifest. */
+  const [playing, setPlaying] = useState<{ cwd: string; manifest: string }>();
   const [rail, setRail] = useState(() => window.innerWidth > 900);
   const [focus, setFocus] = useState(false);
   const [editors, setEditors] = useState<ExternalEditor[]>([]);
@@ -179,14 +187,21 @@ export function GameStage({
       if (e.key === "Escape") {
         if (focus) setFocus(false);
         else if (review) setReview(false);
+        else if (playing) setPlaying(undefined);
         else setAssets(false);
       }
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [focus, review, panel]);
+  }, [focus, review, playing, panel]);
   async function play() {
     if (!project || launching) return;
+    if (isWebGame(project)) {
+      workspace?.close();
+      setReview(false);
+      setPlaying({ cwd, manifest: project.relative });
+      return;
+    }
     setLaunching(true);
     notify("");
     try {
@@ -223,7 +238,8 @@ export function GameStage({
     }
     void openInExternalEditor(editor.id, cwd).catch((e) => notify(String(e)));
   }
-  const showing = !!panel || review || assets;
+  const game = playing?.cwd === cwd ? playing : undefined;
+  const showing = !!panel || review || !!game || assets;
   const reviewing = !panel && review;
   const activeState = active
     ? approvals.has(active.id)
@@ -321,7 +337,11 @@ export function GameStage({
                 key={f.relative}
                 className="ag-item"
                 aria-pressed={
-                  !panel && assets && !review && selection === f.relative
+                  !panel &&
+                  !game &&
+                  assets &&
+                  !review &&
+                  selection === f.relative
                 }
                 title={f.relative}
                 onClick={() => {
@@ -329,6 +349,7 @@ export function GameStage({
                   select(f.relative);
                   setAssets(true);
                   setReview(false);
+                  setPlaying(undefined);
                   closeRail();
                 }}
               >
@@ -393,12 +414,13 @@ export function GameStage({
           data-variant="ghost"
           aria-label="Assets"
           title="Browse assets"
-          aria-pressed={!panel && assets && !review}
+          aria-pressed={!panel && assets && !review && !game}
           onClick={() => {
             setFocus(false);
             workspace?.close();
-            setAssets(!!panel || review || !assets);
+            setAssets(!!panel || review || !!game || !assets);
             setReview(false);
+            setPlaying(undefined);
           }}
         >
           <ImagePlus />
@@ -407,10 +429,11 @@ export function GameStage({
         <button
           className="age-button ag-play"
           disabled={!project || launching}
+          aria-pressed={!panel && !review && !!game}
           title={
             project
               ? "Launch " + project.relative
-              : "Open a folder with project.godot or a .uproject"
+              : "Open a folder with age.game.json, project.godot or a .uproject"
           }
           onClick={play}
         >
@@ -477,11 +500,23 @@ export function GameStage({
       <section
         className="ag ag-center"
         data-panel={showing}
-        data-wide={!panel && focus && assets && !review}
+        data-wide={!panel && focus && (!!game || assets) && !review}
       >
         {panel ??
           (review ? (
             <ChangeReview cwd={cwd} onClose={() => setReview(false)} />
+          ) : game ? (
+            <GamePlay
+              key={game.manifest}
+              cwd={cwd}
+              manifest={game.manifest}
+              expanded={focus}
+              onExpand={() => setFocus(!focus)}
+              onClose={() => {
+                setFocus(false);
+                setPlaying(undefined);
+              }}
+            />
           ) : assets ? (
             <>
               <div className="ag-viewport">
@@ -624,10 +659,7 @@ export function GameStage({
             value={project.relative}
             options={manifests.map((f) => ({
               value: f.relative,
-              label:
-                (f.name === "project.godot" ? "Godot" : "Unreal Engine") +
-                " · " +
-                f.relative,
+              label: engineName(f) + " · " + f.relative,
             }))}
             onChange={choose}
           />

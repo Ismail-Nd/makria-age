@@ -314,6 +314,27 @@
   place-items: center;
   overflow: hidden;
 }
+.ag-game {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.ag-game .ag-head {
+  padding-inline: var(--floating-content-inset);
+  border-bottom: 1px solid var(--color-stroke);
+}
+.ag-game iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--color-black);
+}
+.ag-game-issue {
+  padding: var(--floating-content-inset);
+  color: var(--age-error);
+}
 .ag-image,
 .ag-info {
   display: grid;

@@ -62,6 +62,7 @@ mod tool_detail;
 mod trackpad_zoom;
 #[cfg(target_os = "windows")]
 mod tray;
+mod web_game;
 mod window;
 mod window_transfer;
 #[cfg(windows)]
@@ -318,6 +319,8 @@ pub fn run() {
             makria::makria_request,
             makria::extract_age_plan,
             game_launch::play_game,
+            web_game::web_game_open,
+            web_game::web_game_revision,
             game_repository::inspect_game_repository,
             game_sync::game_sync,
             game_sync::game_branch,

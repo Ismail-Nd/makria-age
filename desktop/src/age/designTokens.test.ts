@@ -8,6 +8,7 @@ const sheets = ["./stage.css", "./changeReview.css", "../styles/makria.css"];
 const screens = [
   "./GameStage.tsx",
   "./ChangeReview.tsx",
+  "./GamePlay.tsx",
   "./useGameRepository.tsx",
   "./useGameSync.tsx",
   "../app/shell/GameDesk.tsx",
