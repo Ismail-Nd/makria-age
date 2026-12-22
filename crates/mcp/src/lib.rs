@@ -15,7 +15,9 @@ pub mod env {
     pub const RUN_TOKEN: &str = "MAKRIA_RUN_TOKEN";
     pub const RUN_ID: &str = "MAKRIA_RUN_ID";
     pub const STUDIO_URL: &str = "MAKRIA_STUDIO_URL";
-    pub const ALL: [&str; 3] = [RUN_TOKEN, RUN_ID, STUDIO_URL];
+    /// Comma-separated tools to offer. Offers none when unset.
+    pub const TOOLS: &str = "MAKRIA_TOOLS";
+    pub const ALL: [&str; 4] = [RUN_TOKEN, RUN_ID, STUDIO_URL, TOOLS];
 }
 
 /// Name under which the runner registers this server with the harness.

@@ -1,5 +1,6 @@
 //! `makria-mcp`: MCP stdio server. Configuration comes only from the
-//! environment: MAKRIA_STUDIO_URL, MAKRIA_RUN_ID, MAKRIA_RUN_TOKEN.
+//! environment: MAKRIA_STUDIO_URL, MAKRIA_RUN_ID,
+//! MAKRIA_RUN_TOKEN, MAKRIA_TOOLS.
 
 use mcp::{HttpStudioTools, McpServer, StudioConfig};
 use tokio::io::BufReader;
@@ -35,7 +36,8 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
-    let server = McpServer::new(tools);
+    let allowed = std::env::var(mcp::env::TOOLS).unwrap_or_default();
+    let server = McpServer::new(tools, allowed.split(',').map(str::trim));
     let stdin = BufReader::new(tokio::io::stdin());
     match server.serve(stdin, tokio::io::stdout()).await {
         Ok(()) => std::process::ExitCode::SUCCESS,

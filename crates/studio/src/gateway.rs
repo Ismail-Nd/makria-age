@@ -288,9 +288,11 @@ async fn claim(
     };
     expire(&a.db).await?;
     let mut tx = a.db.begin().await?;
-    let row=sqlx::query(
+    // Skipping a busy project would tell a member that their queued task does not exist.
+    let skip = if owner.is_some() { "" } else { "SKIP LOCKED" };
+    let row=sqlx::query(&format!(
             "SELECT
-             r.id,r.project_id,r.agent_id,r.task_id,a.handle,m.user_id,c.model,c.budgets,c.instructions,c.scopes,
+             r.id,r.project_id,r.agent_id,r.task_id,a.handle,m.user_id,c.model,c.tools,c.budgets,c.instructions,c.scopes,
              p.game_repo,role.responsibilities,role.permissions
              FROM agent_runs r JOIN projects p ON p.id=r.project_id JOIN agents a ON a.id=r.agent_id
              JOIN project_members m ON m.id=a.owner_member_id JOIN roles role ON role.id=a.role_id
@@ -301,8 +303,8 @@ async fn claim(
              WHERE mr.member_id=m.id AND rr.permissions && ARRAY[$2,$3]::text[])
              AND NOT EXISTS(SELECT FROM agent_runs busy WHERE busy.agent_id=a.id AND busy.status IN
              ('running','awaiting_input'))
-             ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p SKIP LOCKED",
-        ).bind(owner).bind(perm::AGENT_RUN_OWN).bind(perm::PROJECT_ADMIN).fetch_optional(&mut *tx).await?;
+             ORDER BY r.created_at LIMIT 1 FOR UPDATE OF p {skip}",
+        )).bind(owner).bind(perm::AGENT_RUN_OWN).bind(perm::PROJECT_ADMIN).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
@@ -365,6 +367,7 @@ async fn claim(
             row.get("game_repo")
         },
         writable_paths: paths,
+        tools: row.get("tools"),
         limits,
         run_token: token,
         studio_url: format!("{}/api/agent/v1", a.config.studio_url),

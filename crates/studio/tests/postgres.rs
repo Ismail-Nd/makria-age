@@ -1460,7 +1460,17 @@ async fn runs_can_be_cancelled_retried_and_time_out() {
     };
     status(retry(bob, &run), 409).await;
 
-    let job = team.take(&key).await;
+    // Someone else is busy in the project. The runner waits instead of finding nothing.
+    let mut busy = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM projects FOR UPDATE")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+    };
+    let (job, ()) = tokio::join!(team.take(&key), release);
     bob.post(&format!("/runs/{}/cancel", id(&run)), json!({}))
         .await;
     status(

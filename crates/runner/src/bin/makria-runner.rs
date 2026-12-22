@@ -7,13 +7,13 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Process one member's next Makria task via their signed-in harness",
-    subcommand_negates_reqs = true
+    about = "Process one member's next Makria task via their signed-in harness"
 )]
 struct Args {
     #[arg(long, env = "STUDIO_URL", default_value = "http://127.0.0.1:8080")]
     studio_url: String,
-    #[arg(long, env = "MAKRIA_OWNER_MEMBER_ID", required = true)]
+    /// Whose queue to serve with RUNNER_SHARED_SECRET. AGE_RUNNER_KEY needs no owner
+    #[arg(long, env = "MAKRIA_OWNER_MEMBER_ID")]
     owner: Option<Uuid>,
     /// Local repository settings. Defaults to ~/.config/age/runner.json
     #[arg(long, env = "AGE_RUNNER_CONFIG", global = true)]
@@ -55,8 +55,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(command) = args.command {
         return manage(command, &local).await;
     }
-    let owner = args.owner.ok_or("missing owner")?;
-    let key = Secret::new(std::env::var("RUNNER_SHARED_SECRET")?);
+    let (key, owner) = match std::env::var("AGE_RUNNER_KEY") {
+        Ok(key) => (key, None),
+        Err(_) => (
+            std::env::var("RUNNER_SHARED_SECRET")
+                .map_err(|_| "set AGE_RUNNER_KEY to the key from Team & agents")?,
+            Some(
+                args.owner
+                    .ok_or("RUNNER_SHARED_SECRET also needs --owner")?,
+            ),
+        ),
+    };
+    let key = Secret::new(key.trim());
     if key.is_empty() {
         return Err("empty runner credential".into());
     }

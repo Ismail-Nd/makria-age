@@ -1,9 +1,10 @@
 //! Repository assignments: isolated worktree, sandboxed harness, verified change, local checks.
 use crate::{
-    Outcome, Result, Run,
+    Outcome, REVOKED, Result, Run, claude,
     config::{Check, Local, Repository},
-    normalize,
+    ended, find, normalize, redact, revoked,
     sandbox::{self, HOME, Sandbox},
+    scrub,
     workspace::{State, Workspace},
 };
 use contracts::{
@@ -25,7 +26,6 @@ use tokio::{
 };
 
 const MAX_TRANSCRIPT: u64 = 64 << 20;
-const REVOKED: &str = "run cancelled";
 
 pub fn needs_repository(job: &RunAssignment) -> bool {
     job.repo.is_some() || !job.writable_paths.is_empty()
@@ -51,15 +51,7 @@ pub async fn execute(run: &mut Run<'_>, local: &Local, budget: Duration) -> Resu
         _ = term.recv() => Err("the runner was stopped".into()),
         _ = int.recv() => Err("the runner was stopped".into()),
     };
-    // A report can notice the cancellation before the poll does.
-    let result = result.map_err(|e| {
-        let status = e.downcast_ref::<reqwest::Error>().and_then(|e| e.status());
-        if status == Some(StatusCode::UNAUTHORIZED) {
-            REVOKED.into()
-        } else {
-            e
-        }
-    });
+    let result = result.map_err(ended);
     let reason = result.as_ref().err().map(|e| e.to_string());
     run.revoked = reason.as_deref() == Some(REVOKED);
     if let Err(error) = state.settle(id, reason.as_deref()).await {
@@ -67,27 +59,6 @@ pub async fn execute(run: &mut Run<'_>, local: &Local, budget: Duration) -> Resu
         eprintln!("Cleanup incomplete: {error}");
     }
     result
-}
-
-/// Resolves when the Studio no longer accepts this run's token.
-fn revoked(run: &Run<'_>) -> impl Future<Output = ()> + use<> {
-    let request = run
-        .http
-        .get(format!("{}/answer", run.url))
-        .bearer_auth(&run.job.run_token);
-    async move {
-        loop {
-            sleep(Duration::from_secs(1)).await;
-            let Some(request) = request.try_clone() else {
-                continue;
-            };
-            if let Ok(response) = request.send().await
-                && response.status() == StatusCode::UNAUTHORIZED
-            {
-                return;
-            }
-        }
-    }
 }
 
 async fn work(run: &mut Run<'_>, state: &State, local: &Local) -> Result<String> {
@@ -224,7 +195,7 @@ impl Harness {
                 .harness
                 .get(kind)
                 .cloned()
-                .or_else(|| sandbox::find(name))
+                .or_else(|| find(name))
                 .and_then(|p| p.canonicalize().ok())
             else {
                 continue;
@@ -414,74 +385,6 @@ fn codex(
         outcome.record(event, v);
     }
     Ok(event.into_iter().collect())
-}
-
-fn claude(v: &Value, outcome: &mut Outcome, turns: &mut u32) -> Result<Vec<RunEvent>> {
-    let text = |v: &Value| v.as_str().map(str::to_owned);
-    match v["type"].as_str().unwrap_or_default() {
-        "system" if v["subtype"] == "init" => {
-            // Subscription logins only. A key would bill the member.
-            if v["apiKeySource"].as_str().is_some_and(|s| s != "none") {
-                return Err("the harness uses an API key instead of a signed-in account".into());
-            }
-            return Ok(vec![RunEvent::Started {
-                harness: HarnessKind::ClaudeCode,
-                session_id: text(&v["session_id"]),
-                model: text(&v["model"]),
-            }]);
-        }
-        "result" => {
-            if v["subtype"] != "success" || v["is_error"] != false {
-                return Err("Claude Code reported an error".into());
-            }
-            outcome.completed = true;
-            if let Some(summary) = v["result"].as_str() {
-                outcome.summary = summary.into();
-            }
-            return Ok(vec![]);
-        }
-        "assistant" => *turns += 1,
-        "user" => {}
-        _ => return Ok(vec![]),
-    }
-    let blocks = v["message"]["content"].as_array();
-    Ok(blocks
-        .into_iter()
-        .flatten()
-        .filter_map(|block| match block["type"].as_str()? {
-            "text" => Some(RunEvent::AssistantText {
-                text: text(&block["text"])?,
-            }),
-            "tool_use" => Some(RunEvent::ToolCall {
-                id: text(&block["id"]),
-                name: text(&block["name"])?,
-                input: Value::Null,
-            }),
-            "tool_result" => Some(RunEvent::ToolResult {
-                id: text(&block["tool_use_id"]),
-                is_error: block["is_error"] == true,
-                summary: String::new(),
-            }),
-            _ => None,
-        })
-        .collect())
-}
-
-fn redact(text: &str, secrets: &[String]) -> String {
-    let mut text = text.replace('\0', "");
-    for secret in secrets.iter().filter(|s| !s.is_empty()) {
-        text = text.replace(secret, mcp::secret::REDACTED);
-    }
-    text.chars().take(8000).collect()
-}
-
-fn scrub(event: RunEvent, secrets: &[String]) -> RunEvent {
-    match event {
-        RunEvent::AssistantText { text } => RunEvent::AssistantText {
-            text: redact(&text, secrets),
-        },
-        event => event,
-    }
 }
 
 /// Run one check from the local configuration, without network, credentials or Git metadata.

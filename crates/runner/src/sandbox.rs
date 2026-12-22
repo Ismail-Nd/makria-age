@@ -2,7 +2,7 @@
 use crate::Result;
 use serde_json::Value;
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -179,11 +179,4 @@ pub async fn gone(run_dir: &Path) -> Result<()> {
     }
     let _ = fs::remove_file(info(run_dir));
     Ok(())
-}
-
-/// Find a program the way a shell would, without running it.
-pub fn find(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
-        .map(|dir| dir.join(name))
-        .find(|p| p.is_file())
 }
