@@ -176,7 +176,9 @@ pub fn validate_arguments(tool: &str, args: Value) -> Result<Option<Value>, Tool
         SEARCH_KNOWLEDGE => {
             let mut v: SearchKnowledge = parse(args)?;
             if v.query.trim().is_empty() {
-                return Err(ToolError::InvalidArguments("query must not be empty".into()));
+                return Err(ToolError::InvalidArguments(
+                    "query must not be empty".into(),
+                ));
             }
             v.limit = v.limit.clamp(1, 50);
             to_value(&v)
@@ -217,7 +219,9 @@ pub fn validate_arguments(tool: &str, args: Value) -> Result<Option<Value>, Tool
         ASK_OWNER => {
             let v: AskOwner = parse(args)?;
             if v.question.trim().is_empty() {
-                return Err(ToolError::InvalidArguments("question must not be empty".into()));
+                return Err(ToolError::InvalidArguments(
+                    "question must not be empty".into(),
+                ));
             }
             to_value(&v)
         }
@@ -263,8 +267,8 @@ impl StudioConfig {
         let studio_url = get(crate::env::STUDIO_URL)
             .filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("{} is not set", crate::env::STUDIO_URL))?;
-        let run_id = get(crate::env::RUN_ID)
-            .ok_or_else(|| format!("{} is not set", crate::env::RUN_ID))?;
+        let run_id =
+            get(crate::env::RUN_ID).ok_or_else(|| format!("{} is not set", crate::env::RUN_ID))?;
         let run_id = Uuid::parse_str(run_id.trim())
             .map_err(|_| format!("{} is not a UUID", crate::env::RUN_ID))?;
         let run_token = get(crate::env::RUN_TOKEN)
@@ -334,14 +338,14 @@ impl StudioTools for HttpStudioTools {
 
 /// Extract `error.message` from the Studio's error envelope, else a capped body.
 pub fn error_message(body: &str) -> String {
-    if let Ok(v) = serde_json::from_str::<Value>(body) {
-        if let Some(m) = v.pointer("/error/message").and_then(Value::as_str) {
-            let code = v.pointer("/error/code").and_then(Value::as_str);
-            return match code {
-                Some(c) => format!("{c}: {m}"),
-                None => m.to_string(),
-            };
-        }
+    if let Ok(v) = serde_json::from_str::<Value>(body)
+        && let Some(m) = v.pointer("/error/message").and_then(Value::as_str)
+    {
+        let code = v.pointer("/error/code").and_then(Value::as_str);
+        return match code {
+            Some(c) => format!("{c}: {m}"),
+            None => m.to_string(),
+        };
     }
     let mut s: String = body.chars().take(500).collect();
     if s.is_empty() {
@@ -359,7 +363,10 @@ pub struct MockStudioTools {
 
 impl MockStudioTools {
     pub fn respond(&self, tool: &str, result: Result<Value, ToolError>) {
-        self.responses.lock().unwrap().insert(tool.to_string(), result);
+        self.responses
+            .lock()
+            .unwrap()
+            .insert(tool.to_string(), result);
     }
     pub fn calls(&self) -> Vec<(String, Value)> {
         self.calls.lock().unwrap().clone()
@@ -431,7 +438,9 @@ mod tests {
             "new_artifact": {"artifact_type": "mechanic", "key": "M-3", "title": "Double jump"},
             "content_md": "# Double jump", "rationale": "task"
         });
-        let v = validate_arguments(PROPOSE_ARTIFACT_VERSION, new).unwrap().unwrap();
+        let v = validate_arguments(PROPOSE_ARTIFACT_VERSION, new)
+            .unwrap()
+            .unwrap();
         assert_eq!(v["new_artifact"]["artifact_type"], "mechanic");
     }
 
@@ -467,9 +476,7 @@ mod tests {
     }
 
     /// One-shot HTTP server: returns the raw request and answers with `response`.
-    async fn one_shot_server(
-        response: String,
-    ) -> (String, tokio::task::JoinHandle<String>) {
+    async fn one_shot_server(response: String) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -515,7 +522,8 @@ mod tests {
     #[tokio::test]
     async fn http_tools_forward_with_bearer_and_redact_errors() {
         let token = "rt_live_0123456789abcdef";
-        let body = format!(r#"{{"error":{{"code":"unauthorized","message":"bad token {token}"}}}}"#);
+        let body =
+            format!(r#"{{"error":{{"code":"unauthorized","message":"bad token {token}"}}}}"#);
         let (url, server) = one_shot_server(http_response("401 Unauthorized", &body)).await;
         let run_id = Uuid::new_v4();
         let tools = HttpStudioTools::new(StudioConfig {
@@ -545,15 +553,21 @@ mod tests {
 
     #[tokio::test]
     async fn http_tools_return_studio_json() {
-        let (url, server) =
-            one_shot_server(http_response("200 OK", r#"{"run_status":"awaiting_input"}"#)).await;
+        let (url, server) = one_shot_server(http_response(
+            "200 OK",
+            r#"{"run_status":"awaiting_input"}"#,
+        ))
+        .await;
         let tools = HttpStudioTools::new(StudioConfig {
             studio_url: url,
             run_id: Uuid::new_v4(),
             run_token: Secret::new("rt_token_value"),
         })
         .unwrap();
-        let v = tools.call(ASK_OWNER, json!({"question": "q"})).await.unwrap();
+        let v = tools
+            .call(ASK_OWNER, json!({"question": "q"}))
+            .await
+            .unwrap();
         assert_eq!(v["run_status"], "awaiting_input");
         server.await.unwrap();
     }
