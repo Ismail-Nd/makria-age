@@ -1,7 +1,12 @@
 /* MonoCode owns the dynamic surface, foreground, selection and accent tokens.
  * T3 Code ceac7e8b apps/web/src/index.css supplies control geometry, label sizes,
- * primary buttons and status colors. See t3/LICENSE and desktop/UPSTREAM.md. */
+ * the primary blue and status colors. See t3/LICENSE and desktop/UPSTREAM.md.
+ * One blue drives the whole app: MonoCode's --color-accent takes T3's --primary and
+ * --age-primary follows it, so a workspace theme or user accent recolors both. */
 :root {
+  --color-accent: oklch(0.571 0.21 264);
+  /* T3 --update-foreground: the primary is too dark for small text on dark surfaces. */
+  --age-accent-text: var(--color-blue-400);
   --age-surface: color-mix(
     in srgb,
     var(--color-background-base) 97%,
@@ -15,7 +20,13 @@
   --command-content-inset: 1rem;
   --floating-content-inset: 0.75rem;
   --age-secondary-label: var(--color-neutral-400);
-  --age-primary: oklch(0.571 0.21 264);
+  --age-primary: var(--color-accent);
+  /* T3 --message-action-hover */
+  --age-primary-hover: color-mix(
+    in srgb,
+    var(--age-primary) 90%,
+    var(--color-background-base)
+  );
   --age-primary-foreground: var(--color-white);
   --age-warning: var(--color-amber-400);
   --age-error: var(--color-red-400);
@@ -30,12 +41,30 @@
     var(--color-red-500) 16%,
     transparent
   );
-  --age-label: 0.6875rem;
+  --age-success-surface: color-mix(
+    in srgb,
+    var(--color-emerald-500) 16%,
+    transparent
+  );
+  /* MonoCode's type scale: 10, 11, 12, 13, 16 and 20px. */
   --age-caption: 0.625rem;
+  --age-label: 0.6875rem;
+  --age-body-small: 0.75rem;
+  --age-body: 0.8125rem;
+  --age-title: 1rem;
+  --age-display: 1.25rem;
+  --age-weight-medium: 500;
+  --age-weight-strong: 600;
+  /* MonoCode's h-7 controls, h-8 form controls, h-9 pane headers and size-3.5 icons. */
+  --age-control: 1.75rem;
+  --age-control-form: 2rem;
+  --age-header: 2.25rem;
+  --age-icon: 0.875rem;
 }
 html.theme-light {
   --age-surface: var(--color-white);
-  --age-primary: oklch(0.488 0.217 264);
+  --color-accent: oklch(0.488 0.217 264);
+  --age-accent-text: var(--color-accent);
   --age-secondary-label: var(--color-zinc-500);
   --age-warning: var(--color-amber-700);
   --age-error: var(--color-red-700);
@@ -46,8 +75,22 @@ html.theme-light {
     transparent
   );
   --age-error-surface: color-mix(in srgb, var(--color-red-500) 8%, transparent);
+  --age-success-surface: color-mix(
+    in srgb,
+    var(--color-emerald-500) 8%,
+    transparent
+  );
+}
+/* Dark workspace themes have bright accents, so their primary takes dark text. */
+html.layout-inset.has-workspace-theme {
+  --age-accent-text: var(--color-accent);
+}
+html.layout-inset.has-workspace-theme:not(.theme-light) {
+  --age-primary-foreground: var(--color-background-base);
 }
 html.has-user-accent {
-  --age-primary: var(--user-accent-color);
-  --age-primary-foreground: var(--user-accent-foreground);
+  /* The user's choice outranks every theme's accent. */
+  --color-accent: var(--user-accent-color) !important;
+  --age-accent-text: var(--user-accent-color) !important;
+  --age-primary-foreground: var(--user-accent-foreground) !important;
 }

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../age/tokens.css";
+@import "../age/controls.css";
 @import "./makria.css";
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/code/dist/*.js";
@@ -67,7 +68,8 @@
     var(--color-content) var(--selection-emphasis-strength),
     transparent
   );
-  --color-accent: hsl(211 92% 62%);
+  --color-accent: oklch(0.571 0.21 264);
+  --text-color-accent: var(--age-accent-text);
   --color-skill: #e8c547;
   --color-mention: #38bdf8;
   --font-mono:
@@ -1964,48 +1966,16 @@ html.theme-light .agent-chat-composer {
 
 /* Solid primary actions share the composer submit treatment. */
 .primary-action:not(:disabled) {
-  background: white;
-  color: black;
+  background: var(--age-primary);
+  color: var(--age-primary-foreground);
 }
 
 .primary-action:not(:disabled):hover {
-  background: color-mix(in srgb, white 90%, transparent);
+  background: var(--age-primary-hover);
 }
 
 .primary-action:disabled {
-  background: color-mix(in srgb, white 30%, transparent);
-  color: color-mix(in srgb, black 40%, transparent);
-}
-
-html.theme-light .primary-action:not(:disabled) {
-  background: var(--color-content);
-  color: var(--color-background-base);
-}
-
-html.theme-light .primary-action:not(:disabled):hover {
-  background: color-mix(in srgb, var(--color-content) 90%, transparent);
-}
-
-html.theme-light .primary-action:disabled {
-  background: color-mix(in srgb, var(--color-content) 25%, transparent);
-  color: color-mix(in srgb, var(--color-background-base) 75%, transparent);
-}
-
-html.has-user-accent .primary-action:not(:disabled) {
-  background: var(--user-accent-color);
-  color: var(--user-accent-foreground);
-}
-
-html.has-user-accent .primary-action:not(:disabled):hover {
-  background: color-mix(
-    in srgb,
-    var(--user-accent-color) 88%,
-    var(--color-content)
-  );
-}
-
-html.has-user-accent .primary-action:disabled {
-  background: color-mix(in srgb, var(--user-accent-color) 28%, transparent);
+  background: color-mix(in srgb, var(--age-primary) 28%, transparent);
   color: color-mix(in srgb, var(--color-content) 35%, transparent);
 }
 

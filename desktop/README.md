@@ -58,6 +58,10 @@ Sign in with your own alias and join the project by invitation. The desktop refr
 
 Use MonoCode’s appearance variables for surfaces, text, selection and user accents. Use [shared tokens](src/age/tokens.css) for T3 Code control spacing, radii, typography and action colors. Keep palette values out of component styles. Check both themes and preserve saved appearance preferences. Keep previews closed on startup and available on demand.
 
+One blue drives the app: `--color-accent`, with `--age-primary` following it. A workspace theme or user accent recolors both. Use the shared `.age-button`, `.age-icon-button`, `.age-field`, `.age-badge` and `.age-section-label` classes from [controls.css](src/age/controls.css), MonoCode’s `SearchableSelect` for dropdowns and its `Modal` for dialogs. Feature stylesheets own layout only. [designTokens.test.ts](src/age/designTokens.test.ts) enforces this.
+
+Render every AGE screen over sample data, in both themes and two widths, with `node tests/browser/age-shots.mjs <output dir>`.
+
 ## Source ownership
 
 Change the tracked source in this directory directly. The build does not fetch or patch an upstream checkout. The Tauri entry point loads Workspace, which owns GameStage and GameDesk and sends plan selections to the shared task form. Sessions and CSRF tokens stay in the Rust bridge. See [UPSTREAM.md](UPSTREAM.md) for licensing and source revisions.

@@ -1,0 +1,246 @@
+import { createRoot } from "react-dom/client";
+import { GameStage } from "../../src/age/GameStage";
+import { GameDesk } from "../../src/app/shell/GameDesk";
+import { EmptySession } from "../../src/features/sessions/ui/EmptySession";
+import "../../src/styles/index.css";
+
+// Real AGE screens over sample data. Only native IPC is fake.
+// ?light, ?accent, ?empty (no shared projects) and ?clean (no Git changes).
+const query = new URLSearchParams(location.search);
+const root = document.documentElement;
+root.classList.toggle("theme-light", query.has("light"));
+if (query.has("accent")) {
+  root.classList.add("has-user-accent");
+  root.style.setProperty("--user-accent-color", "#d97757");
+  root.style.setProperty("--user-accent-foreground", "#000000");
+}
+const cwd = "/games/ember-hollow";
+const at = "2026-12-20T09:30:00Z";
+const file = (relative: string) => ({
+  name: relative.split("/").pop()!,
+  path: cwd + "/" + relative,
+  relative,
+});
+const task = (key: string, title: string, status: string, extra = {}) => ({
+  id: key,
+  key,
+  title,
+  description: "Block out the first encounter and note open questions.",
+  status,
+  assignee_agent_id: null,
+  assignee_member_id: null,
+  dependencies: [] as string[],
+  ...extra,
+});
+const doc = (key: string, title: string, kind: string, status: string) => ({
+  id: key,
+  key,
+  title,
+  kind,
+  status,
+  version: 2,
+  author: "Sample author",
+  agentOwner: null,
+  body: "The lantern reveals hidden paths but attracts the Hollow.",
+});
+const run = (id: string, title: string, status: string) => ({
+  id,
+  title,
+  status,
+  owner: "m1",
+  agent: "builder",
+  task: "T-2",
+  question: status === "awaiting_input" ? "Which input map should I use?" : "",
+  summary: "Added the lantern scene and its input action.",
+});
+const desk = {
+  game_repo: "example/ember-hollow",
+  member: "m1",
+  permissions: ["project.admin"],
+  members: [
+    { id: "m1", name: "Sample owner", roles: ["Producer"] },
+    { id: "m2", name: "Sample artist", roles: ["Artist", "Reviewer"] },
+  ],
+  roles: [
+    { id: "r1", name: "Designer" },
+    { id: "r2", name: "Engineer" },
+  ],
+  agents: [
+    { id: "a1", handle: "builder", owner: "m1" },
+    { id: "a2", handle: "painter", owner: "m2" },
+  ],
+  tasks: [
+    task("T-1", "Lantern light radius and falloff", "in_progress", {
+      assignee_member_id: "m2",
+    }),
+    task("T-2", "Player interaction with doors and levers", "ready", {
+      assignee_agent_id: "a1",
+      dependencies: ["T-1"],
+    }),
+    task("T-3", "Hollow patrol behaviour", "in_review"),
+    task("T-4", "Main menu", "done"),
+  ],
+  docs: [
+    doc("DES-01", "Lantern mechanic", "mechanic", "proposed"),
+    doc("DES-02", "Game vision", "vision", "approved"),
+  ],
+  runs: [
+    run("r-1", "Player interaction", "awaiting_input"),
+    run("r-2", "Hollow patrol", "running"),
+    run("r-3", "Door audio", "failed"),
+  ],
+  activity: [
+    { id: 1, kind: "task.updated", detail: "T-3 in review", actor: "m2", at },
+    { id: 2, kind: "artifact.proposed", detail: "", actor: "m1", at },
+  ],
+};
+async function invoke(command: string, args: Record<string, unknown> = {}) {
+  switch (command) {
+    case "plugin:event|listen":
+      return 0;
+    case "makria_request": {
+      const path = String(args.path);
+      if (path === "projects")
+        return query.has("empty")
+          ? []
+          : [
+              {
+                id: "p1",
+                name: "Ember Hollow",
+                description:
+                  "A lantern-lit exploration game about finding the way home.",
+              },
+            ];
+      if (path.endsWith("/desk")) return desk;
+      if (path.endsWith("/events"))
+        return [
+          { seq: 1, event: { kind: "message", text: "Read the task brief." } },
+          { seq: 2, event: { kind: "tool.call", name: "read_scene" } },
+        ];
+      if (path.endsWith("/invitations")) return { token: "sample-invitation" };
+      return {};
+    }
+    case "list_project_files":
+      return [
+        "project.godot",
+        "scenes/main.tscn",
+        "scenes/lantern.tscn",
+        "art/lantern.png",
+        "art/door.png",
+      ].map(file);
+    case "list_external_editors":
+      return [
+        { id: "code", name: "VS Code" },
+        { id: "zed", name: "Zed" },
+      ];
+    case "git_diff_files":
+      return {
+        branch: "age/lantern",
+        head: "0123456789",
+        files: query.has("clean")
+          ? []
+          : [
+              {
+                ...file("scripts/lantern.gd"),
+                status: "modified",
+                additions: 2,
+                deletions: 1,
+                staged: false,
+                unstaged: true,
+              },
+            ],
+        additions: 2,
+        deletions: 1,
+        remote: null,
+        upstream: null,
+        defaultBranch: "main",
+        ahead: 0,
+        behind: 0,
+        aheadOfDefault: 0,
+        headPushed: false,
+      };
+    case "git_file_diff":
+      return {
+        ...file("scripts/lantern.gd"),
+        status: "modified",
+        original: "extends Node3D\nvar radius = 4.0\n",
+        current:
+          "extends Node3D\n@export var radius := 6.0\nsignal lit(on: bool)\n",
+        binary: false,
+        tooLarge: false,
+      };
+    case "inspect_game_repository":
+      return { root: cwd, github: "example/ember-hollow" };
+    case "list_dir":
+      return [];
+    default:
+      return null;
+  }
+}
+Object.assign(window, {
+  __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+  __TAURI_INTERNALS__: {
+    metadata: {
+      currentWindow: { label: "main" },
+      currentWebview: { label: "main" },
+    },
+    transformCallback: () => 0,
+    convertFileSrc: (path: string) => path,
+    invoke,
+  },
+});
+const noop = () => {};
+const active = { id: "s1", title: "Lantern light pass", harness: "codex" };
+const history = [
+  active,
+  { id: "s2", title: "Hollow patrol AI", harness: "claude" },
+] as never;
+createRoot(document.getElementById("root")!).render(
+  <div className="workspace-background flex h-full flex-col bg-background-base text-content">
+    <GameDesk
+      enabled
+      gameActive
+      cwd={cwd}
+      selectFolder={noop}
+      onGame={noop}
+      onTools={noop}
+    >
+      <div className="age-editor" data-game="true">
+        <GameStage
+          cwd={cwd}
+          branch="age/lantern"
+          recent={[]}
+          history={history}
+          active={active}
+          busy={new Set(["s2"])}
+          approvals={new Set()}
+          openFolder={noop}
+          selectFolder={noop}
+          newSession={noop}
+          selectSession={noop}
+          settings={noop}
+        />
+        <div className="ag-thread flex min-h-0 min-w-0 flex-1">
+          <div className="min-w-0 flex-1">
+            <EmptySession
+              cwd={cwd}
+              project="ember-hollow"
+              onOpenFile={noop}
+              composer={
+                <div
+                  data-composer-box
+                  className="pointer-events-auto rounded-xl border border-content/10 p-3 text-[13px] text-content/50"
+                >
+                  Composer placeholder
+                  <button className="primary-action ml-2 rounded-md px-2 py-1 text-[12px]">
+                    Send
+                  </button>
+                </div>
+              }
+            />
+          </div>
+        </div>
+      </div>
+    </GameDesk>
+  </div>,
+);
