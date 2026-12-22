@@ -17,7 +17,10 @@ fn allowed(method: &str, path: &str) -> bool {
     matches!(
         (method, path.split('/').collect::<Vec<_>>().as_slice()),
         ("GET" | "POST", ["projects"])
-            | ("GET", ["projects", _, "desk"] | ["runs", _, "events"])
+            | (
+                "GET",
+                ["projects", _, "desk"] | ["runs", _, "events" | "change"]
+            )
             | (
                 "POST",
                 [
@@ -26,7 +29,8 @@ fn allowed(method: &str, path: &str) -> bool {
                     "tasks" | "agents" | "invitations" | "artifacts"
                 ] | ["invitations", _, "accept"]
                     | ["tasks", _, "runs" | "dependencies"]
-                    | ["runs", _, "answer"]
+                    | ["runs", _, "answer" | "cancel"]
+                    | ["runs", _, "change", "approve" | "reject"]
                     | ["artifacts", _, "versions"]
                     | ["artifacts", _, "versions", _, "approve" | "reject"]
             )
@@ -138,6 +142,10 @@ mod tests {
         assert!(allowed("PATCH", "projects/abc-123/repository"));
         assert!(!allowed("POST", "projects/abc-123/repository"));
         assert!(allowed("POST", "artifacts/abc/versions/1/approve"));
+        assert!(allowed("GET", "runs/abc/change"));
+        assert!(allowed("POST", "runs/abc/change/approve"));
+        assert!(allowed("POST", "runs/abc/cancel"));
+        assert!(!allowed("POST", "runs/abc/change"));
         for path in [
             "../agent/v1/runs/claim",
             "projects/../desk",
