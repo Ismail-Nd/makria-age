@@ -571,6 +571,260 @@ async fn concurrent_dependencies_and_crud() {
     fixture.finish().await;
 }
 
+fn code_change(repo: &str, path: &str, head: char, check: Option<(&str, i32)>) -> Value {
+    json!({"repo":repo,"branch":"age/run-test","base_commit":"a".repeat(40),
+        "head_commit":head.to_string().repeat(40),
+        "files":[{"path":path,"change":"modified","binary":false,"additions":1,"deletions":0}],
+        "diff":format!("diff --git a/{path} b/{path}\n@@ -0,0 +1 @@\n+calm = true\n"),
+        "checks":check.map(|(status,code)|json!({"name":"unit","status":status,"exit_code":code,
+            "duration_ms":5,"output":"ran"})).into_iter().collect::<Vec<_>>()})
+}
+
+#[tokio::test]
+async fn run_changes_need_scope_and_an_independent_review() {
+    let Some(fixture) = Fixture::start().await else {
+        return;
+    };
+    let (http, root) = (&fixture.http, &fixture.root);
+    let alice = Session::login(http, root, "alice").await;
+    let bob = Session::login(http, root, "bob").await;
+    let carol = Session::login(http, root, "carol").await;
+    let mallory = Session::login(http, root, "mallory").await;
+    mallory.post("/projects", json!({"name":"Elsewhere"})).await;
+    let project = alice
+        .post(
+            "/projects",
+            json!({"name":"Harbor","game_repo":"studio/harbor"}),
+        )
+        .await;
+    let p = format!("/projects/{}", id(&project));
+    for (session, permission) in [(&bob, "pr.merge"), (&carol, "task.create")] {
+        let role = alice
+            .post(
+                &format!("{p}/roles"),
+                json!({"name":permission,"permissions":[permission]}),
+            )
+            .await;
+        let invite = alice
+            .post(
+                &format!("{p}/invitations"),
+                json!({"role_ids":[role["id"]]}),
+            )
+            .await;
+        session
+            .post(
+                &format!("/invitations/{}/accept", invite["token"].as_str().unwrap()),
+                json!({}),
+            )
+            .await;
+    }
+    let agent = alice
+        .post(
+            &format!("{p}/agents"),
+            json!({"handle":"tide","writable_paths":["scenes/world/**"]}),
+        )
+        .await;
+    let writer = alice
+        .post(&format!("{p}/agents"), json!({"handle":"writer"}))
+        .await;
+    let task = async |agent: &Value| {
+        alice
+            .post(
+                &format!("{p}/tasks"),
+                json!({"title":"Calm water","assignee_agent_id":agent["id"]}),
+            )
+            .await
+    };
+    let api = format!("{root}/api/agent/v1/runs");
+    let start = async |task: &Value| -> RunAssignment {
+        alice
+            .post(&format!("/tasks/{}/runs", id(task)), json!({}))
+            .await;
+        let claim = http.post(format!("{api}/claim")).bearer_auth("worker");
+        serde_json::from_value(ok(claim).await).unwrap()
+    };
+    let call = |run: &RunAssignment, path: &str, body: &Value| {
+        http.post(format!("{api}/{}/{path}", run.run_id))
+            .bearer_auth(&run.run_token)
+            .json(body)
+    };
+    let world = "scenes/world/sea.tscn";
+    let good = code_change("studio/harbor", world, 'b', Some(("passed", 0)));
+    let done = json!({"success":true,"summary":"Calmer"});
+
+    // The server applies its own scope whatever the runner claims.
+    let coast = task(&agent).await;
+    let run = start(&coast).await;
+    assert_eq!(run.repo.as_deref(), Some("studio/harbor"));
+    status(call(&run, "complete", &done), 409).await;
+    for path in ["project.godot", "scenes/world/../x", "scenes/world/.env"] {
+        let bad = code_change("studio/harbor", path, 'b', None);
+        status(call(&run, "change", &bad), 400).await;
+    }
+    let mut hidden = good.clone();
+    hidden["diff"] = json!(format!(
+        "{}diff --git a/ci.sh b/ci.sh\n+x\n",
+        good["diff"].as_str().unwrap()
+    ));
+    status(call(&run, "change", &hidden), 400).await;
+    let lying = code_change("studio/harbor", world, 'b', Some(("passed", 1)));
+    status(call(&run, "change", &lying), 400).await;
+    let elsewhere = code_change("studio/other", world, 'b', None);
+    status(call(&run, "change", &elsewhere), 409).await;
+    status(
+        http.post(format!("{api}/{}/change", run.run_id))
+            .bearer_auth("wrong")
+            .json(&good),
+        401,
+    )
+    .await;
+    assert_eq!(alice.get(&format!("{p}/changes")).await, json!([]));
+
+    // Retries are idempotent and cannot replace the submitted content.
+    for _ in 0..2 {
+        assert_eq!(
+            ok(call(&run, "change", &good)).await,
+            json!({"run_id":run.run_id,"status":"pending"})
+        );
+    }
+    let other = code_change("studio/harbor", world, 'c', None);
+    status(call(&run, "change", &other), 409).await;
+    let change = format!("/runs/{}/change", run.run_id);
+    let approve = |s: &Session, head: char| {
+        s.req("POST", &format!("{change}/approve"))
+            .json(&json!({"head_commit":head.to_string().repeat(40)}))
+    };
+    // Nothing can be approved while the run is active.
+    status(approve(&bob, 'b'), 409).await;
+    ok(call(&run, "complete", &done)).await;
+    status(call(&run, "change", &good), 401).await;
+
+    let seen = carol.get(&change).await;
+    assert_eq!(seen["diff"], good["diff"]);
+    assert_eq!(seen["checks"][0]["status"], "passed");
+    assert_eq!(seen["owner"], agent["owner_member_id"]);
+    assert!(seen.get("digest").is_none());
+    let desk = bob.get(&format!("{p}/desk")).await;
+    assert_eq!(desk["changes"][0]["status"], "pending");
+    assert!(desk["changes"][0].get("diff").is_none());
+
+    // Tenant isolation, self-approval, missing permission, stale and duplicate decisions.
+    status(mallory.req("GET", &change), 404).await;
+    status(mallory.req("GET", &format!("{p}/changes")), 404).await;
+    status(approve(&mallory, 'b'), 404).await;
+    status(approve(&alice, 'b'), 403).await;
+    status(
+        alice
+            .req("POST", &format!("{change}/reject"))
+            .json(&json!({"head_commit":"b".repeat(40)})),
+        403,
+    )
+    .await;
+    status(approve(&carol, 'b'), 403).await;
+    status(approve(&bob, 'd'), 409).await;
+    status(
+        http.post(format!("{root}/api/v1{change}/approve"))
+            .header("cookie", &bob.cookie)
+            .json(&json!({"head_commit":"b".repeat(40)})),
+        403,
+    )
+    .await;
+    let decided = ok(approve(&bob, 'b')).await;
+    assert_eq!(decided["status"], "approved");
+    assert_ne!(decided["reviewer_member_id"], agent["owner_member_id"]);
+    status(approve(&bob, 'b'), 409).await;
+    status(
+        bob.req("POST", &format!("{change}/reject"))
+            .json(&json!({"head_commit":"b".repeat(40)})),
+        409,
+    )
+    .await;
+    for sql in [
+        "DELETE FROM run_changes",
+        "UPDATE run_changes SET diff='tamper'",
+        "UPDATE run_changes SET status='rejected'",
+    ] {
+        assert!(sqlx::query(sql).execute(&fixture.pool).await.is_err());
+    }
+
+    // A failed check is stored for review but the run can neither succeed nor be approved.
+    let failing = start(&task(&agent).await).await;
+    let failed = code_change("studio/harbor", world, 'e', Some(("failed", 1)));
+    ok(call(&failing, "change", &failed)).await;
+    status(call(&failing, "complete", &done), 409).await;
+    ok(call(&failing, "complete", &json!({"success":false}))).await;
+    let failing_path = format!("/runs/{}/change", failing.run_id);
+    let verdict = json!({"head_commit":"e".repeat(40),"note":"Fix the test"});
+    status(
+        bob.req("POST", &format!("{failing_path}/approve"))
+            .json(&verdict),
+        409,
+    )
+    .await;
+    let rejected = bob.post(&format!("{failing_path}/reject"), verdict).await;
+    assert_eq!(rejected["note"], "Fix the test");
+
+    // A newer change for the same task makes the older one stale.
+    let shared = task(&agent).await;
+    let mut runs = vec![];
+    for head in ['1', '2'] {
+        let run = start(&shared).await;
+        ok(call(
+            &run,
+            "change",
+            &code_change("studio/harbor", world, head, None),
+        ))
+        .await;
+        ok(call(&run, "complete", &done)).await;
+        runs.push((run.run_id, head));
+    }
+    for ((run, head), expected) in runs.into_iter().zip([409, 200]) {
+        status(
+            bob.req("POST", &format!("/runs/{run}/change/approve"))
+                .json(&json!({"head_commit":head.to_string().repeat(40)})),
+            expected,
+        )
+        .await;
+    }
+
+    // Cancelling is for the owner or an admin and revokes the run token at once.
+    let cancelled = start(&task(&agent).await).await;
+    let cancel = format!("/runs/{}/cancel", cancelled.run_id);
+    status(mallory.req("POST", &cancel), 404).await;
+    status(carol.req("POST", &cancel), 403).await;
+    ok(call(&cancelled, "change", &good)).await;
+    assert_eq!(alice.post(&cancel, json!({})).await["status"], "cancelled");
+    status(alice.req("POST", &cancel), 409).await;
+    status(call(&cancelled, "events", &json!([])), 401).await;
+    status(call(&cancelled, "complete", &done), 401).await;
+    status(
+        bob.req(
+            "POST",
+            &format!("/runs/{}/change/approve", cancelled.run_id),
+        )
+        .json(&json!({"head_commit":"b".repeat(40)})),
+        409,
+    )
+    .await;
+
+    // An agent without repository scope keeps the knowledge-only behavior.
+    let knowledge = start(&task(&writer).await).await;
+    assert!(knowledge.repo.is_none() && knowledge.writable_paths.is_empty());
+    status(call(&knowledge, "change", &good), 403).await;
+    ok(call(&knowledge, "complete", &done)).await;
+
+    let events = alice.get(&format!("{p}/events?limit=200")).await;
+    let count = |kind: &str| {
+        let events = events["events"].as_array().unwrap();
+        events.iter().filter(|e| e["type"] == kind).count()
+    };
+    assert_eq!(count("review.requested"), 5);
+    assert_eq!(count("review.approved"), 2);
+    assert_eq!(count("review.rejected"), 1);
+    assert_eq!(count("agent.run.cancelled"), 1);
+    fixture.finish().await;
+}
+
 #[tokio::test]
 async fn desktop_readiness() {
     let Some(fixture) = Fixture::start().await else {

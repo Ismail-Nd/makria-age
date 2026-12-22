@@ -10,6 +10,10 @@ pub fn routes() -> Router<App> {
         .route("/runs/claim", post(claim))
         .route("/runs/{r}/events", post(report))
         .route("/runs/{r}/complete", post(complete))
+        .route(
+            "/runs/{r}/change",
+            post(changes::submit).layer(axum::extract::DefaultBodyLimit::max(4 << 20)),
+        )
         .route("/runs/{r}/answer", get(owner_answer))
         .route("/runs/{r}/tools/{name}", post(tool))
 }
@@ -21,6 +25,7 @@ pub fn human_routes() -> Router<App> {
         .route("/runs/{r}", get(run))
         .route("/runs/{r}/events", get(records))
         .route("/runs/{r}/answer", post(answer))
+        .route("/runs/{r}/cancel", post(cancel))
 }
 
 const TOOLS: [&str; 5] = [
@@ -221,6 +226,36 @@ async fn answer(
     p.finish(json!({"status":RunStatus::Running})).await
 }
 
+// Revoking the token stops every later write. The runner sees the 401 and stops its harness.
+async fn cancel(State(a): State<App>, h: Human, Path(r): Path<Uuid>) -> ResultApi {
+    let mut p = access(&a, h, r, true).await?;
+    let (status, owner): (String, Uuid) = sqlx::query_as(
+        "SELECT r.status,a.owner_member_id FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+             WHERE r.project_id=$1 AND r.id=$2",
+    )
+    .bind(p.id)
+    .bind(r)
+    .fetch_one(&mut *p.tx)
+    .await?;
+    if owner != p.member {
+        p.require(perm::PROJECT_ADMIN)?;
+    }
+    if !decode::<RunStatus>(json!(status))?.can_transition_to(RunStatus::Cancelled) {
+        return Err(CONFLICT);
+    }
+    sqlx::query(
+        "UPDATE agent_runs SET status='cancelled',token_hash=NULL,ended_at=now(),updated_at=now()
+             WHERE project_id=$1 AND id=$2",
+    )
+    .bind(p.id)
+    .bind(r)
+    .execute(&mut *p.tx)
+    .await?;
+    let v = json!({"status":RunStatus::Cancelled});
+    p.emit("agent.run.cancelled", "run", r, v.clone()).await?;
+    p.finish(v).await
+}
+
 fn bearer(headers: &HeaderMap) -> ResultApi<&str> {
     headers
         .get("authorization")
@@ -354,17 +389,18 @@ async fn expire(db: &PgPool) -> ResultApi<()> {
     Ok(())
 }
 
-struct Active {
-    p: Project,
+pub struct Active {
+    pub p: Project,
     agent: Uuid,
     task: Uuid,
     tools: Vec<String>,
-    role: Vec<String>,
+    pub role: Vec<String>,
     types: Option<Vec<ArtifactType>>,
-    status: RunStatus,
+    pub paths: Vec<String>,
+    pub status: RunStatus,
 }
 
-async fn active(a: &App, headers: &HeaderMap, r: Uuid) -> ResultApi<Active> {
+pub async fn active(a: &App, headers: &HeaderMap, r: Uuid) -> ResultApi<Active> {
     let hash = auth::hash(bearer(headers)?);
     let mut tx = a.db.begin().await?;
     let id = sqlx::query_scalar("SELECT project_id FROM agent_runs WHERE id=$1 AND token_hash=$2")
@@ -401,6 +437,7 @@ async fn active(a: &App, headers: &HeaderMap, r: Uuid) -> ResultApi<Active> {
         tools: row.get("tools"),
         role: row.get("permissions"),
         types: decode(row.get::<Value, _>("scopes")["types"].clone())?,
+        paths: decode(row.get::<Value, _>("scopes")["paths"].clone())?,
         status: decode(json!(row.get::<String, _>("status")))?,
     })
 }
@@ -464,7 +501,12 @@ async fn complete(
     Path(r): Path<Uuid>,
     Json(b): Json<Completion>,
 ) -> ResultApi {
-    let Active { mut p, status, .. } = active(&a, &headers, r).await?;
+    let Active {
+        mut p,
+        status,
+        paths,
+        ..
+    } = active(&a, &headers, r).await?;
     let next = match (b.status, b.success) {
         (Some(s), _) => s,
         (None, Some(true)) => RunStatus::Submitted,
@@ -473,6 +515,20 @@ async fn complete(
     };
     if !status.can_transition_to(next) {
         return Err(CONFLICT);
+    }
+    // Repository work counts as submitted only with a stored change whose checks all passed.
+    if next == RunStatus::Submitted && !paths.is_empty() {
+        let passed: Option<bool> = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT FROM jsonb_array_elements(checks) k WHERE k->>'status'<>'passed')
+             FROM run_changes WHERE project_id=$1 AND run_id=$2",
+        )
+        .bind(p.id)
+        .bind(r)
+        .fetch_optional(&mut *p.tx)
+        .await?;
+        if passed != Some(true) {
+            return Err(Error(StatusCode::CONFLICT, "change_not_ready"));
+        }
     }
     let event = match next {
         RunStatus::Submitted => "agent.run.submitted",

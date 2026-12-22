@@ -1,4 +1,5 @@
 mod auth;
+mod changes;
 mod desk;
 mod events;
 mod gateway;
@@ -93,7 +94,8 @@ pub async fn router(db: PgPool, config: Config) -> Result<Router, sqlx::migrate:
                 .merge(tasks::routes())
                 .merge(knowledge::routes())
                 .merge(events::routes())
-                .merge(gateway::human_routes()),
+                .merge(gateway::human_routes())
+                .merge(changes::routes()),
         )
         .nest("/api/agent/v1", gateway::routes())
         .layer(axum::middleware::from_fn(headers))
