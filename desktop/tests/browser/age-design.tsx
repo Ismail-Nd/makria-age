@@ -5,7 +5,7 @@ import { EmptySession } from "../../src/features/sessions/ui/EmptySession";
 import "../../src/styles/index.css";
 
 // Real AGE screens over sample data. Only native IPC is fake.
-// ?light, ?accent, ?long (long folder name), ?empty (no shared projects) and ?clean (no Git changes).
+// ?game=<address> plays that browser game. ?light, ?accent, ?long (long folder name), ?empty (no shared projects) and ?clean (no Git changes).
 const query = new URLSearchParams(location.search);
 const root = document.documentElement;
 root.classList.toggle("theme-light", query.has("light"));
@@ -123,7 +123,12 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
       if (path.endsWith("/invitations")) return { token: "sample-invitation" };
       return {};
     }
+    case "web_game_open":
+      return { name: "First Light", url: query.get("game") };
+    case "web_game_revision":
+      return (window as { gameRevision?: string }).gameRevision ?? "1";
     case "list_project_files":
+      if (query.has("game")) return [file("age.game.json")];
       return [
         "project.godot",
         "scenes/main.tscn",
@@ -226,6 +231,10 @@ createRoot(document.getElementById("root")!).render(
           newSession={noop}
           selectSession={noop}
           settings={noop}
+          ask={(text) => {
+            Object.assign(window, { asked: text });
+            return true;
+          }}
         />
         <div className="ag-thread flex min-h-0 min-w-0 flex-1">
           <div className="min-w-0 flex-1">

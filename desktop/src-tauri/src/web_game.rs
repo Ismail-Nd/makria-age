@@ -10,8 +10,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const MANIFEST: &str = "age.game.json";
+/// Build view's script. The leading dot keeps the name clear of any file a game can serve.
+const BRIDGE_PATH: &str = ".age/bridge.js";
+const BRIDGE: &str = include_str!("../../src/age/gameBridge.js");
+/// AGE's own frame asks for the page with this query. Browsers get the page as written.
+const FRAMED: &str = "age";
 const MAX_HEAD: u64 = 16 * 1024;
 const MAX_FILES: usize = 20_000;
+const HEADERS: &str = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
+    Referrer-Policy: no-referrer\r\nConnection: close\r\n";
 const CSP: &str = "default-src 'self' https: data: blob:; \
     script-src 'self' https: blob: 'unsafe-inline' 'unsafe-eval'; \
     style-src 'self' https: 'unsafe-inline'; connect-src 'self' https: wss: data: blob:; \
@@ -237,19 +244,46 @@ fn serve(mut stream: TcpStream, port: u16, roots: &Roots) -> std::io::Result<()>
     let found = (host == format!("127.0.0.1:{port}") && matches!(method, "GET" | "HEAD"))
         .then(|| locate(target, roots))
         .flatten();
-    let Some(path) = found else {
+    let Some((path, framed)) = found else {
         return stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
+    };
+    let extra = match &path {
+        Found::Bridge => Some(BRIDGE.as_bytes().to_vec()),
+        Found::File(path) if framed && mime(path).starts_with("text/html") => {
+            let mut page = std::fs::read(path)?;
+            page.extend_from_slice(b"\n<script type=\"module\" src=\"");
+            page.extend_from_slice(bridge_url(target).as_bytes());
+            page.extend_from_slice(b"\"></script>\n");
+            Some(page)
+        }
+        Found::File(_) => None,
+    };
+    if let Some(body) = extra {
+        let kind = if matches!(path, Found::Bridge) {
+            "text/javascript; charset=utf-8"
+        } else {
+            "text/html; charset=utf-8"
+        };
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{HEADERS}Content-Security-Policy: {CSP}\r\n\r\n", body.len());
+        stream.write_all(head.as_bytes())?;
+        if method == "GET" {
+            stream.write_all(&body)?;
+        }
+        return stream.flush();
+    }
+    let Found::File(path) = path else {
+        return Ok(());
     };
     let mut file = std::fs::File::open(&path)?;
     let len = file.metadata()?.len();
     let part = wanted.as_deref().and_then(|value| range(value, len));
     let (from, count) = part.map_or((0, len), |(a, b)| (a, b - a + 1));
-    let mut head = format!(
+    let mut head =
+        format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\n\
-         Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: {CSP}\r\nConnection: close\r\n",
+         {HEADERS}Content-Security-Policy: {CSP}\r\n",
         if part.is_some() { "206 Partial Content" } else { "200 OK" },
         mime(&path),
     );
@@ -264,11 +298,27 @@ fn serve(mut stream: TcpStream, port: u16, roots: &Roots) -> std::io::Result<()>
     stream.flush()
 }
 
-fn locate(target: &str, roots: &Roots) -> Option<PathBuf> {
-    let path = target.split(['?', '#']).next()?.strip_prefix('/')?;
-    let (token, rest) = path.split_once('/')?;
+enum Found {
+    Bridge,
+    File(PathBuf),
+}
+
+/// What to send, and whether AGE's own frame asked for it.
+fn locate(target: &str, roots: &Roots) -> Option<(Found, bool)> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (token, rest) = path.strip_prefix('/')?.split_once('/')?;
     let root = roots.lock().ok()?.get(token)?.clone();
-    inside(&root, Path::new(&decode(rest)?))
+    if rest == BRIDGE_PATH {
+        return Some((Found::Bridge, false));
+    }
+    let file = inside(&root, Path::new(&decode(rest)?))?;
+    Some((Found::File(file), query == FRAMED))
+}
+
+/// `/token/.age/bridge.js` for any page of that game, however deep.
+fn bridge_url(target: &str) -> String {
+    let token = target.split('/').nth(1).unwrap_or_default();
+    format!("/{token}/{BRIDGE_PATH}")
 }
 
 /// Changes whenever a game file is added, removed or saved.
@@ -400,6 +450,13 @@ mod tests {
         assert!(page.starts_with("HTTP/1.1 200") && page.ends_with("<p>hello</p>"));
         assert!(page.contains("Content-Security-Policy: default-src 'self'"));
         assert!(get("src/main.js").contains("text/javascript"));
+        let framed = get("index.html?age");
+        let token = base.trim_matches('/');
+        assert!(framed.contains("<p>hello</p>"));
+        assert!(framed.contains(&format!("src=\"/{token}/.age/bridge.js\"")));
+        assert!(!page.contains("bridge.js") && !get("src/main.js?age").contains("bridge.js"));
+        assert!(get(".age/bridge.js").ends_with(BRIDGE));
+        assert!(get(".age/other.js").starts_with("HTTP/1.1 404"));
         let part = request(
             &url,
             &format!("{base}src/main.js"),

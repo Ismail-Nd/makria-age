@@ -64,6 +64,8 @@ type Props = {
   newSession: () => void;
   selectSession: (id: string) => void;
   settings: () => void;
+  /** Send a message to the active session, for Build view requests. */
+  ask?: (text: string) => boolean | Promise<boolean>;
 };
 const IDE = "age.preferredEditor";
 const OPEN_FOLDER = "*";
@@ -107,6 +109,7 @@ export function GameStage({
   newSession,
   selectSession,
   settings,
+  ask: askAgent,
 }: Props) {
   const workspace = useContext(WorkspacePanels);
   const panel = workspace?.panel;
@@ -510,6 +513,8 @@ export function GameStage({
               key={game.manifest}
               cwd={cwd}
               manifest={game.manifest}
+              agent={active && harnessName(active.harness)}
+              ask={active && askAgent}
               expanded={focus}
               onExpand={() => setFocus(!focus)}
               onClose={() => {

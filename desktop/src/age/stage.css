@@ -331,6 +331,40 @@
   border: 0;
   background: var(--color-black);
 }
+.ag-build {
+  display: grid;
+  gap: var(--sidebar-control-gap);
+  padding: var(--sidebar-content-inset) var(--floating-content-inset);
+  border-top: 1px solid var(--color-stroke);
+}
+.ag-build p {
+  color: var(--age-secondary-label);
+  font-size: var(--age-label);
+}
+.ag-build-row,
+.ag-build-row nav,
+.ag-build-row nav > span {
+  display: flex;
+  align-items: center;
+  gap: var(--ag-gap);
+  min-width: 0;
+}
+.ag-build-row nav,
+.ag-build-row > p,
+.ag-build-row > input {
+  flex: 1;
+}
+.ag-build-row nav {
+  flex-wrap: wrap;
+}
+.ag-build-row > button {
+  flex: none;
+}
+.ag-build-row nav svg {
+  flex: none;
+  width: var(--age-icon);
+  height: var(--age-icon);
+}
 .ag-game-issue {
   padding: var(--floating-content-inset);
   color: var(--age-error);

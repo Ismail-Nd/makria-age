@@ -11,9 +11,23 @@ A game is a folder of static files with no build step.
 - Keep libraries such as three.js inside the folder, with their licences.
 - Target WebGL 2. AGE uses WebKit on Linux and macOS.
 - WebKit limits games to about 30 fps while Linux is in power-saver mode, and until the player first clicks or types in the game. If a game lowers its quality when it runs slowly, it should undo a step that does not raise the frame rate.
-- Optional: expose `window.AGE_GAME = { scene, camera, renderer, player, pause(), resume(), restart(), state() }` and give scene objects readable names. The planned Build view will use them.
+- For Build view, expose `window.AGE_GAME = { scene, camera, renderer, player, pause(), resume(), restart(), state() }` and give scene objects readable names. Load three.js through an import map named `three`, or add `THREE` to `AGE_GAME`. `player`, `restart()` and `state()` are optional.
 
 Games that need a build (a `package.json` with Vite, for example) do not run yet unless `age.game.json` points at built files.
+
+## Build view
+
+Press **Build** while a game runs. The game pauses and you can fly around its world. Click an object to select it, choose a part from the names below the view, describe the change and send it. The active agent session receives your words, the object's scene path, position and size, and edits the game's files. AGE then restarts the game in the same view.
+
+| Input | Action |
+|---|---|
+| Drag, scroll | Look around, move in and out |
+| WASD or arrows, E, Q, Shift | Fly, up, down, faster |
+| T, F, Esc | From above, move closer to the selection, clear it |
+
+Build view draws the scene directly, so a game's own effects such as bloom are missing there. Moving objects by hand is not supported.
+
+The view comes from [gameBridge.js](../desktop/src/age/gameBridge.js), which AGE adds only to its own copy of the page. **Open in browser** loads the game as written. Test it with `AGE_CHROMIUM=$(command -v chromium) node tests/browser/age-build.mjs <First Light folder> <output dir>` from `desktop`.
 
 ## Safety
 
@@ -28,6 +42,6 @@ One small package at a time. Check the agent's remaining usage between packages.
 | Step | Package | Status |
 |---|---|---|
 | 1 | Play view in AGE, and one starter game | Done, 2026-12-22 |
-| 2 | Build view: fly around, select an object, send it to the agent | Next |
-| 3 | New game: create a folder from the starter | Planned |
+| 2 | Build view: fly around, select an object, send it to the agent | Done, 2026-12-22 |
+| 3 | New game: create a folder from the starter | Next |
 | 4 | Share by link | Planned, needs an owner decision on hosting |

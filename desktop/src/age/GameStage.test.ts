@@ -215,7 +215,7 @@ it("plays a browser game inside AGE and restarts it when files change", async ()
       manifest: "age.game.json",
     });
     expect(frame()?.getAttribute("src")).toBe(
-      "http://127.0.0.1:9/token/index.html",
+      "http://127.0.0.1:9/token/index.html?age",
     );
     expect(frame()?.getAttribute("sandbox")).not.toContain("top-navigation");
     const first = frame();

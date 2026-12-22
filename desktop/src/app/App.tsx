@@ -14198,6 +14198,7 @@ function Workspace({
              recent={recents} history={stageSessions} active={active} busy={busySessionIds} approvals={approvalSessionIds}
              openFolder={pickProject} selectFolder={onSelectProject}
              newSession={onNewFromTitleBar} selectSession={onSelectHistorySession}
+             ask={(text) => !!active && submitSession(active.id, text)}
              settings={onOpenSettings} />}
           {!stage && titleBarSpansWindow ? workspaceTitleBar : null}
           <div className="ag-thread flex min-h-0 min-w-0 flex-1">
