@@ -45,3 +45,7 @@ The native inspector accepts Git checkout roots and returns only the root and an
 ## Automatic Git operations
 
 Only enable automatic cloning for trusted GitHub owners. Existing local Git credentials, hooks, filters and LFS configuration apply. Auto-sync can push any committed changes on the approved branch. Configure server-side branch protection and human review. SSH forwarding authenticates a device to an SSH host. It does not authenticate development aliases within AGE. Do not expose development login to untrusted users.
+
+## Desktop sign-in
+
+GitHub sign-in uses the system browser. Studio returns a one-use, one-minute code to a loopback port that AGE opened. The code needs a verifier held in the Rust bridge, so a link started elsewhere cannot capture the session. The database stores only hashes. Any use of a code spends it. Sessions are rows referenced by the signed cookie. Sign-out deletes the row, which also stops copied cookies and open event streams. React receives the account ID and name, never the cookie, CSRF token, code or verifier. Invitation codes do appear in React because a person has to share them. Only administrators change member roles, and a project always keeps one administrator. Development login accepts any name and is refused off loopback.

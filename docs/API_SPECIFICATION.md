@@ -67,3 +67,5 @@ The main Tauri window calls `play_game` with `cwd` and `manifest` after confirma
 ## Implemented repository binding
 
 The authenticated desk snapshot carries game_repo. PATCH /api/v1/projects/{p}/repository accepts expected and game_repo, each a nullable GitHub owner/name. Admin permission and CSRF are required. Returns game_repo on success. A changed identifier emits project.repository_changed. See [setup](DEVELOPMENT_SETUP.md).
+
+GET /api/v1/ready also reports `sign_in`, with `github` and `dev` flags. GET /auth/github accepts an optional desktop `port` and SHA-256 `challenge`. The callback then redirects to `http://127.0.0.1:<port>/age` with that challenge as `state` and either `code` or `error`. POST /auth/desktop/token exchanges `code` and `verifier` for a session. PATCH /api/v1/projects/{p}/members/{m} replaces `role_ids`. It requires project.admin, returns 409 if no administrator would remain and emits member.roles_changed.

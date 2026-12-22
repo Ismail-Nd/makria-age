@@ -130,3 +130,8 @@ Keep the local Git root in desktop storage scoped to the project and member. Sto
 ## ADR-025 — Branch sync and shared Studio access
 
 Use Git for versioned game files and one Studio database for project metadata. Restrict automatic checkout creation to an explicitly approved GitHub owner and local profile. Automatic publishing requires session approval for a specific repository and branch. Refuse non-fast-forward histories. Use optional SSH loopback forwarding for trusted development devices.
+
+### Desktop sign-in through the browser
+**Status:** Accepted for package A1, 2026-12-22
+**Decision:** AGE signs in with GitHub through the system browser and a loopback redirect bound to a verifier. Sessions are stored in PostgreSQL so sign-out revokes them. Development aliases remain for loopback only.
+**Consequences:** Existing sessions sign in again once after migration 0002. Each authenticated request reads one session row. A team host needs its own GitHub OAuth app.
