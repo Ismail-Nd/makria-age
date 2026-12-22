@@ -43,6 +43,18 @@ for (const theme of ["dark", "light"])
         .getByRole("button", { name, exact: true });
     await page.goto(base);
     await shot("workspace", () => button("Review changes").waitFor());
+    const edges = await page
+      .locator(".ag-rail .ag-item")
+      .evaluateAll((items) =>
+        items.map((item) =>
+          Math.round(
+            item.firstElementChild.getBoundingClientRect().left -
+              item.closest(".ag-rail").getBoundingClientRect().left,
+          ),
+        ),
+      );
+    if (Math.max(...edges) - Math.min(...edges) > 2)
+      failures.push(`${theme} ${size}: sidebar icons misaligned: ${edges}`);
     await shot("review", () => button("Review changes").click());
     await shot("assets", () => button("Assets").click());
     await shot("connect", () => nav("Overview").click());

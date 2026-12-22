@@ -673,8 +673,7 @@ function TeamWorkspace({
       {tabs.map(([name, Icon]) => (
         <button
           key={name}
-          className="age-button ag-item"
-          data-variant="ghost"
+          className="ag-item"
           aria-label={name}
           aria-current={openDesk && page === name ? "page" : undefined}
           onClick={() => {

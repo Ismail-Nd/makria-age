@@ -172,7 +172,11 @@ async function invoke(command: string, args: Record<string, unknown> = {}) {
     case "inspect_game_repository":
       return { root: cwd, github: "example/ember-hollow" };
     case "list_dir":
-      return [];
+      return ["project.godot", "README.md"].map((name) => ({
+        ...file(name),
+        isDir: false,
+        ignored: false,
+      }));
     default:
       return null;
   }
@@ -229,7 +233,7 @@ createRoot(document.getElementById("root")!).render(
               composer={
                 <div
                   data-composer-box
-                  className="pointer-events-auto rounded-xl border border-content/10 p-3 text-[13px] text-content/50"
+                  className="pointer-events-auto relative rounded-xl border border-content/10 p-3 text-[13px] text-content/50"
                 >
                   Composer placeholder
                   <button className="primary-action ml-2 rounded-md px-2 py-1 text-[12px]">
