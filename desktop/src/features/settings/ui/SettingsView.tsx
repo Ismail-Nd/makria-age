@@ -399,6 +399,12 @@ import {
   type SettingsSectionId,
 } from "../model/settings";
 import { loadSoundsEnabled, playCue, saveSoundsEnabled } from "../model/sounds";
+import {
+  loadLaunchAnimation,
+  loadLaunchSound,
+  saveLaunchAnimation,
+  saveLaunchSound,
+} from "../../launch/launchPrefs";
 import { setQuickComposerShortcut } from "../../quick-composer/model/quickComposer";
 import {
   isGlobalShortcut,
@@ -842,6 +848,8 @@ function GeneralPage({
   onOpenWhatsNew: (version: string) => void;
 }) {
   const [soundsEnabled, setSoundsEnabled] = useState(loadSoundsEnabled);
+  const [launchAnimation, setLaunchAnimation] = useState(loadLaunchAnimation);
+  const [launchSound, setLaunchSound] = useState(loadLaunchSound);
   const [notificationsEnabled, setNotificationsEnabled] = useState(
     loadNotificationsEnabled,
   );
@@ -938,6 +946,34 @@ function GeneralPage({
             label="Sounds"
             on={soundsEnabled}
             onChange={onSoundsEnabled}
+          />
+        </Row>
+        <Row
+          id="launch-animation"
+          label="Launch animation"
+          description="Play the Makria Labs intro when AGE opens. Any key or click skips it."
+        >
+          <Toggle
+            label="Launch animation"
+            on={launchAnimation}
+            onChange={(next) => {
+              saveLaunchAnimation(next);
+              setLaunchAnimation(next);
+            }}
+          />
+        </Row>
+        <Row
+          id="launch-sound"
+          label="Launch sound"
+          description="Sound effects for the launch animation. Press M during the intro to mute it. Turning Sounds off silences it too."
+        >
+          <Toggle
+            label="Launch sound"
+            on={launchSound}
+            onChange={(next) => {
+              saveLaunchSound(next);
+              setLaunchSound(next);
+            }}
           />
         </Row>
         <Row

@@ -60,6 +60,8 @@ Use MonoCode’s appearance variables for surfaces, text, selection and user acc
 
 One blue drives the app: `--color-accent`, with `--age-primary` following it. A workspace theme or user accent recolors both. Use the shared `.age-button`, `.age-icon-button`, `.age-field`, `.age-badge` and `.age-section-label` classes from [controls.css](src/age/controls.css), MonoCode’s `SearchableSelect` for dropdowns and its `Modal` for dialogs. Feature stylesheets own layout only. [designTokens.test.ts](src/age/designTokens.test.ts) enforces this.
 
+The launch intro lives in [src/features/launch](src/features/launch). It plays once per launch over the painted app, any key or click skips it, and M mutes it. Its sound is synthesized with Web Audio, so there are no audio files. Settings → General has switches for the animation and its sound. Film it with `AGE_CHROMIUM=$(command -v chromium) node tests/browser/age-launch-film.mjs <output dir> [light]` (needs ffmpeg).
+
 Render every AGE screen over sample data, in both themes and two widths, with `node tests/browser/age-shots.mjs <output dir>`.
 
 ## Source ownership

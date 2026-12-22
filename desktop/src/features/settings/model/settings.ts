@@ -231,6 +231,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "audio cue chime mute volume",
   },
   {
+    id: "launch-animation",
+    section: "general",
+    label: "Launch animation",
+    keywords: "intro splash startup opening logo skip",
+  },
+  {
+    id: "launch-sound",
+    section: "general",
+    label: "Launch sound",
+    keywords: "intro startup audio effects sfx mute",
+  },
+  {
     id: "notifications",
     section: "general",
     label: "Notifications",

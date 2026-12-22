@@ -50,6 +50,15 @@
           if (isMac) {
             root.classList.add("is-mac");
           }
+          // Start on black when the launch intro will play. Matches claimLaunchIntro.
+          var launch = localStorage.getItem("age.launchAnimation");
+          if (
+            (launch == null || launch === "1" || launch === "true") &&
+            !sessionStorage.getItem("age.launchPlayed") &&
+            !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ) {
+            root.classList.add("launch-pending");
+          }
         } catch (_) {}
       })();
     </script>
@@ -84,9 +93,13 @@
         inset: 0;
         z-index: 2147483647;
         gap: 18px;
-        font: 650 32px/1.1 system-ui, sans-serif;
-        letter-spacing: -.05em;
-        color: hsl(var(--theme-hue) var(--theme-saturation) var(--content-lightness, 92%));
+        font:
+          650 32px/1.1 system-ui,
+          sans-serif;
+        letter-spacing: -0.05em;
+        color: hsl(
+          var(--theme-hue) var(--theme-saturation) var(--content-lightness, 92%)
+        );
         display: flex;
         align-items: center;
         justify-content: center;
@@ -96,6 +109,14 @@
 
       #boot-splash.boot-splash-out {
         opacity: 0;
+      }
+
+      .launch-pending #boot-splash:not(.launch-intro) {
+        background: #000;
+      }
+
+      .launch-pending #boot-splash:not(.launch-intro) > * {
+        display: none;
       }
 
       #boot-splash img {

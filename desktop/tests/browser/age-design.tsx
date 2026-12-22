@@ -251,3 +251,21 @@ createRoot(document.getElementById("root")!).render(
     </GameDesk>
   </div>,
 );
+
+// ?launch plays the real launch intro over the workspace.
+if (query.has("launch")) {
+  const splash = document.createElement("div");
+  splash.id = "boot-splash";
+  splash.className = "launch-intro";
+  splash.style.cssText = "position:fixed;inset:0;z-index:2147483647";
+  document.body.append(splash);
+  const { playLaunchIntro } =
+    await import("../../src/features/launch/launchIntro");
+  void playLaunchIntro(splash, {
+    reveal: () => root.classList.add("launch-reveal"),
+    done: () => {
+      splash.remove();
+      root.classList.remove("launch-reveal");
+    },
+  });
+}

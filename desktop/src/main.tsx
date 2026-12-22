@@ -19,6 +19,8 @@ import {
 import { homeDir } from "./platform/tauri/fs";
 import { setHomeDir } from "./shared/lib/paths";
 import { installNativeContextMenuGuard } from "./shared/lib/nativeContextMenu";
+import { claimLaunchIntro } from "./features/launch/launchPrefs";
+import { playLaunchIntro } from "./features/launch/launchIntro";
 import { consumeInstalledUpdate } from "./app/model/updateNotice";
 import { initializeProviderBinaryPaths } from "./features/providers/model/providerBinaryPaths";
 // Lets file commands reach a connected machine for `remote://` paths.
@@ -42,26 +44,42 @@ const providerBinaryPathsPrimed = initializeProviderBinaryPaths().catch(
   () => undefined,
 );
 
+const root = document.documentElement;
+
 function dismissBootSplash() {
   const splash = document.getElementById("boot-splash");
   if (!splash || splash.dataset.dismissed === "1") return;
   splash.dataset.dismissed = "1";
+  const remove = () => {
+    splash.remove();
+    root.classList.remove("launch-pending", "launch-reveal");
+    performance.mark("monocode:ui-ready");
+    performance.measure("monocode:navigation-to-ui", {
+      start: 0,
+      end: "monocode:ui-ready",
+    });
+  };
   const fade = () => {
     activateWindowAppearance();
     splash.classList.add("boot-splash-out");
-    window.setTimeout(() => {
-      splash.remove();
-      performance.mark("monocode:ui-ready");
-      performance.measure("monocode:navigation-to-ui", {
-        start: 0,
-        end: "monocode:ui-ready",
-      });
-    }, 180);
+    window.setTimeout(remove, 180);
   };
+  const intro =
+    getCurrentWebviewWindow().label === "main" && claimLaunchIntro();
   // useLayoutEffect runs before paint. Two frames later the app is on
   // screen, so the fade reveals UI instead of the desktop blur.
   requestAnimationFrame(() => {
-    requestAnimationFrame(fade);
+    requestAnimationFrame(() => {
+      if (!intro) return fade();
+      splash.classList.add("launch-intro");
+      void playLaunchIntro(splash, {
+        reveal: () => {
+          activateWindowAppearance();
+          root.classList.add("launch-reveal");
+        },
+        done: fade,
+      });
+    });
   });
 }
 
