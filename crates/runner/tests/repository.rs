@@ -953,6 +953,15 @@ async fn missing_approval_or_sandbox_refuses_repository_work() {
     f.refused(&run, "read_only must not include").await;
     f.config["repositories"]["studio/harbor"]["read_only"] = json!([]);
 
+    // An npm prefix that is the home directory itself would expose everything in it.
+    let npm = f.dir.join("home/lib/node_modules/codex/codex.js");
+    script(&npm, CODEX);
+    let codex = std::mem::replace(&mut f.config["harness"]["codex"], json!(npm));
+    let run = f.queue(&agent, edit).await;
+    f.run().await;
+    f.refused(&run, "must not include the home").await;
+    f.config["harness"]["codex"] = codex;
+
     // Repository content cannot act as runner configuration.
     let inside = f.dir.join("checkout/.git/runner.json");
     fs::write(&inside, f.config.to_string()).unwrap();

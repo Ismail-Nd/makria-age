@@ -35,7 +35,9 @@ fn allowed(method: &str, path: &str) -> bool {
         ("GET" | "POST", ["projects"])
             | (
                 "GET",
-                ["projects", _, "desk"] | ["runs", _, "events" | "context"] | ["agents", _]
+                ["projects", _, "desk"]
+                    | ["runs", _, "events" | "context" | "change"]
+                    | ["agents", _]
             )
             | ("DELETE", ["tasks", _, "documents", _])
             | (
@@ -46,7 +48,8 @@ fn allowed(method: &str, path: &str) -> bool {
                     "tasks" | "agents" | "invitations" | "artifacts" | "runner-key"
                 ] | ["invitations", _, "accept"]
                     | ["tasks", _, "runs" | "dependencies" | "documents"]
-                    | ["runs", _, "answer" | "retry"]
+                    | ["runs", _, "answer" | "retry" | "cancel"]
+                    | ["runs", _, "change", "approve" | "reject"]
                     | ["artifacts", _, "versions"]
                     | ["artifacts", _, "versions", _, "approve" | "reject"]
             )
@@ -361,6 +364,10 @@ mod tests {
             assert!(!allowed("POST", path) && !allowed("GET", path));
         }
         assert!(allowed("POST", "artifacts/abc/versions/1/approve"));
+        assert!(allowed("GET", "runs/abc/change"));
+        assert!(allowed("POST", "runs/abc/change/approve"));
+        assert!(allowed("POST", "runs/abc/cancel"));
+        assert!(!allowed("POST", "runs/abc/change"));
         for path in [
             "../agent/v1/runs/claim",
             "projects/../desk",

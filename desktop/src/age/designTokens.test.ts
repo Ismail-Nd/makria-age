@@ -9,6 +9,7 @@ const screens = [
   "./GameStage.tsx",
   "./ChangeReview.tsx",
   "./PersonalAgent.tsx",
+  "./RunChanges.tsx",
   "./GamePlay.tsx",
   "./useGameRepository.tsx",
   "./useGameSync.tsx",
